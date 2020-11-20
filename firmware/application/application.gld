@@ -83,7 +83,7 @@ MEMORY
 #ifndef __DUAL_PARTITION
   reset          : ORIGIN = 0x0,           LENGTH = 0x4
   ivt            : ORIGIN = 0x4,           LENGTH = 0xFC
-  program (xr)   : ORIGIN = 0x1900,        LENGTH = 0xAA600
+  program (xr)   : ORIGIN = 0x1900,        LENGTH = 0xA8F00
   FSEC           : ORIGIN = 0xABF00,       LENGTH = 0x2
   FBSLIM         : ORIGIN = 0xABF10,       LENGTH = 0x2
   FSIGN          : ORIGIN = 0xABF14,       LENGTH = 0x2
@@ -140,7 +140,7 @@ __FPOR = 0xABF24;
 __FICD = 0xABF28;
 __FDEVOPT1 = 0xABF2C;
 __CODE_BASE = 0x1900;
-__CODE_LENGTH = 0xAA600;
+__CODE_LENGTH = 0xA8F00;
 __IVT_BASE  = 0x4;
 #endif
 
