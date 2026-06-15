@@ -17,6 +17,18 @@
 #define CONFIG_BUILD_DATE_ADDRESS_WEEK 0x05
 #define CONFIG_BUILD_DATE_ADDRESS_YEAR 0x06
 #define CONFIG_BOOTLOADER_MODE_ADDRESS 0x07
+/*
+ * Personal-fork identity. FIRMWARE_FORK_TAG is appended to the displayed firmware
+ * version so a fork build is distinguishable from an upstream release of the same
+ * MAJOR.MINOR.PATCH (e.g. "1.4.34-bl1"). Bump the trailing build number per fork
+ * release; keep MAJOR.MINOR.PATCH tracking the upstream base you forked from.
+ * Set to "" to build an upstream-identical version string.
+ * CONFIG_FIRMWARE_VERSION_STRING_SIZE is the single source of truth for every
+ * version-string buffer; keep all callers using it so the snprintf size and the
+ * caller buffers never drift apart (see BUGS.md — that drift caused a real overflow).
+ */
+#define FIRMWARE_FORK_TAG "-bl1"
+#define CONFIG_FIRMWARE_VERSION_STRING_SIZE 16
 /* EEPROM 0x08 - 0x0E: Reserved for Trap counters */
 #define CONFIG_TRAP_OSC 0x08
 #define CONFIG_TRAP_ADDR 0x09
