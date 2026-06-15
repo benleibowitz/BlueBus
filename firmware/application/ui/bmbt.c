@@ -1095,7 +1095,7 @@ static void BMBTMenuSettings(BMBTContext_t *context)
 static void BMBTMenuSettingsAbout(BMBTContext_t *context)
 {
     BMBTGTWriteTitleIndex(context, LocaleGetText(LOCALE_STRING_SETTINGS_ABOUT));
-    char version[9] = {0};
+    char version[CONFIG_FIRMWARE_VERSION_STRING_SIZE] = {0};
     ConfigGetFirmwareVersionString(version);
     char versionString[BMBT_MENU_STRING_MAX_SIZE] = {0};
     snprintf(versionString, BMBT_MENU_STRING_MAX_SIZE, LocaleGetText(LOCALE_STRING_FW), version);

@@ -282,11 +282,12 @@ void ConfigGetFirmwareVersionString(char *version)
 {
     snprintf(
         version,
-        9,
-        "%d.%d.%d",
+        CONFIG_FIRMWARE_VERSION_STRING_SIZE,
+        "%d.%d.%d%s",
         ConfigGetFirmwareVersionMajor(),
         ConfigGetFirmwareVersionMinor(),
-        ConfigGetFirmwareVersionPatch()
+        ConfigGetFirmwareVersionPatch(),
+        FIRMWARE_FORK_TAG
     );
 }
 
