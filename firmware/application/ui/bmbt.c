@@ -3037,6 +3037,35 @@ void BMBTIBusBMBTButtonPress(void *ctx, uint8_t *pkt)
         if (pkt[IBUS_PKT_DB1] == IBUS_DEVICE_BMBT_BUTTON_MODE) {
             context->status.playerMode = BMBT_MODE_INACTIVE;
         }
+        // On installs where the telephone button (not the DISPLAY button) toggles a
+        // CarPlay/Carphonics video module, that toggle happens in the radio/VM directly,
+        // so our displayMode desyncs: returning from CarPlay leaves displayMode OFF and
+        // every menu click is silently dropped until an audio-source cycle (BUGS.md B5).
+        // Sync on the TEL *press* -- at that instant displayMode still holds the pre-toggle
+        // state (the GT's monitor-control 4F frame lands a few ms later). If we were hidden
+        // *by the video module specifically* (ibus->videoSource == VM_GT, set by the GT's
+        // 4F 12 on the way into CarPlay and never rewritten on the way back), the user is
+        // returning to BlueBus: restore + repaint (mirrors the DISPLAY-button path at ~L3019).
+        // The VM_GT guard is essential: displayMode == OFF also means a genuine external
+        // TV source (videoSource == TV) or a DISPLAY-button hide -- forcing ON there would
+        // draw the BlueBus menu over real external video (the earlier B5 regression). No
+        // IBusCommandVMModeSet: the button already toggled the VM in hardware. Skip while a
+        // call is ringing/active so TEL still answers calls.
+        if (
+            pkt[IBUS_PKT_DB1] == IBUS_DEVICE_BMBT_BUTTON_TEL_PRESS &&
+            context->status.displayMode == BMBT_DISPLAY_OFF &&
+            context->ibus->videoSource == IBUS_VIDEO_SOURCE_VM_GT &&
+            context->bt->callStatus == BT_CALL_INACTIVE
+        ) {
+            context->status.displayMode = BMBT_DISPLAY_ON;
+            context->status.videoSource = BMBT_VIDEO_SOURCE_INTERNAL;
+            if (context->menu != BMBT_MENU_DASHBOARD_FRESH) {
+                context->menu = BMBT_MENU_NONE;
+            }
+            BMBTSetRADMenuStatus(context, BMBT_RAD_DISPLAY_STATUS_OFF);
+            BMBTTriggerWriteHeader(context);
+            BMBTTriggerWriteMenu(context, BMBT_NO_FORCE);
+        }
         // Handle the SEL and Info buttons gracefully
         if (pkt[IBUS_PKT_CMD] == IBUS_CMD_BMBT_BUTTON0 && pkt[IBUS_PKT_LEN] == 0x05) {
             if (pkt[IBUS_PKT_DB2] == IBUS_DEVICE_BMBT_BUTTON_INFO) {
