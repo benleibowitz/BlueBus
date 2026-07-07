@@ -916,9 +916,13 @@ static void IBusHandleVMMessage(IBus_t *ibus, uint8_t *pkt)
         IBusHandleModuleStatus(ibus, pkt[IBUS_PKT_SRC]);
     } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_GT_RAD_AUDIO_INPUT) {
         EventTriggerCallback(IBUS_EVENT_GT_AUDIO_INPUT_CONTROL, pkt);
-    } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_GT_MONITOR_CONTROL) {
-        ibus->videoSource = pkt[IBUS_PKT_DB1] & 0x0F;
-        EventTriggerCallback(IBUS_EVENT_MONITOR_STATUS, pkt);
+    // NOTE: We deliberately do NOT act on IBUS_CMD_GT_MONITOR_CONTROL from the VM.
+    // With a CarPlay/Carphonics video module (0xED), the VM broadcasts monitor-control
+    // frames as a heartbeat even after the user has switched the display back to the
+    // nav-GT (BlueBus) -- which wrongly forced displayMode OFF and killed menu clicks
+    // (see BUGS.md B5). The GT (0x3B) is the authority for video routing and is handled
+    // in IBusHandleGTMessage; the return-to-BlueBus is synced from the TEL button in
+    // BMBTIBusBMBTButtonPress (bmbt.c).
     } else if (
         pkt[IBUS_PKT_DST] == IBUS_DEVICE_DIA &&
         pkt[IBUS_PKT_CMD] == IBUS_CMD_DIA_DIAG_RESPONSE &&

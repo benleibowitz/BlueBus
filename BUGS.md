@@ -22,6 +22,49 @@ editing, the files are large and shift.
 Severity: **S1** safety/loss-of-core-function · **S2** intermittent loss of a feature ·
 **S3** diagnostics/robustness · **S4** minor/cosmetic.
 
+## Hardware probe — 2026-07-07 (bench, USB console, read-only)
+
+Live `GET`/`VERSION` capture off the user's unit. Facts that constrain the hypotheses below:
+
+- **Device firmware: `1.4.33`** (Serial 8852, HW rev 2, VIN DN88662). The source tree is
+  **1.4.34** — so the tree-only fixes (B4 version-string overflow, `FIRMWARE_FORK_TAG`) are
+  **not on this device**, and all `file:line` refs below are 1.4.34 numbering; expect small
+  offsets vs. what's actually running.
+- **`GET UI` → Navigation (`CONFIG_UI_BMBT`).** Confirms the unit runs the **BMBT** paths.
+  So for B3/B5, wheel + radio next/prev share the single `RAD→CDC CHANGE_TRACK` path — they
+  fail *together*, matching the user's "both dead at startup" report.
+- **`GET ERR` → all trap counts 0, BC127 boot failures 0, last unexpected reset = `External
+  (MCLR)`.** Caveat on scope: the trap counters (`cli.c:555-560`) are cumulative, so zero =
+  no trap-type reset ever. But "Last Unexpected Reset Reason" is a **single last-value byte**
+  (`ConfigGetSetting(CONFIG_POR_REASON)`, `cli.c:562`) and **watchdog/brown-out live only
+  there, not in the trap counts** — this bench boot set it to MCLR, overwriting any prior
+  value. So this does **not** rule out an in-car watchdog/brown-out during a B5 event. It
+  does say: no trap-type crash on record, and the most recent reset was a normal MCLR.
+- **`GET IBUS` produced `ERR_RTX[1]/[2]`** on the bench. `ERR_RTX` is `LogRaw` (unconditional,
+  `lib/ibus.c:1180`), **not** gated by `SET LOG IBUS` — so seeing it is not evidence logging
+  is on. On the single-wire I-Bus the TH3122 hears its own TX, so ERR_RTX means readback
+  failed; on this **USB-only bench with no live bus** (GET IBUS got no GT/RAD identity
+  replies) that is **ambiguous** — likely just an unpowered/undriven bus, not proof of the
+  in-car A1 failure. Confirms the A3 retransmit path is live and observable; real A1/B3
+  diagnosis still needs an **in-car capture with the bus live**.
+
+### In-car capture — 2026-07-07 (`~/bluebus-capture-20260707-111348.log`, IBUS+UI+SYS logging)
+
+- **B5 partially root-caused** → see B5. A monitor-control frame `… 4F 12/11` forces
+  `displayMode = OFF`, which silently gates off both menu-select handling and the menu
+  auto-recovery timer; `START_PLAYING` (source cycle) restores it. A second `4F 12` after the
+  first cycle explains "sometimes twice." State hang confirmed (`GET ERR` = MCLR mid-freeze,
+  no reboot). **But** the user runs CarPlay on a Carphonics TV module, so those `4F` frames
+  are *legitimate* (TV really is active) — the open question is why the BlueBus menu is
+  clickable while TV is active. A self-heal fix was tried and **reverted** (could draw over
+  CarPlay).
+- **Tier A exonerated for B3 & B5**: whole capture had **0 `ERR_RTX` / `TX Buffer Overflow` /
+  `OERR`** (1 `ERR_COL`), and the CDC keepalive stayed healthy throughout. The intermittent
+  menu/track bugs are **not** the frame-loss cluster. (Tier A may still matter for true
+  mid-drive A1, not yet reproduced.)
+- **B3 not reproduced** → see B3. Wheel→RAD→CDC forwarded 1:1 (7/7); any felt dead-press is
+  downstream (AVRCP), needs a `SET LOG BT ON` cold-start capture.
+
 ---
 
 ## Tier A — Reliability: the "intermittent weirdness in a car" cluster
@@ -169,36 +212,60 @@ latch and subsequent track changes misbehave.
 press is interpreted correctly. Candidate for the same idempotent press/release helper
 proposed in IMPROVEMENTS #2.
 
-### B3. [HYPOTHESIS · S2] First wheel/radio next-prev after entering the car is lost
+### B3. [HYPOTHESIS · S2] Cold-start next-prev unresponsive until steering-wheel press "wakes" it
 
-**Symptom (user-reported):** On first getting in the car, the first steering-wheel
-next/prev press often does nothing; every press after that works. "Priming" the unit with
-one throwaway press makes it behave.
+**Symptom (user-reported):** On starting the car, **both** steering-wheel and radio
+next/prev are dead. Pressing a steering-wheel next/prev button once seems to "wake" the
+unit and after that both inputs work normally. The priming press itself may or may not
+change the track (it might also be the lost event). This is consistently a cold-start
+scenario, not a mid-drive intermittent (that's A1).
 
-**Mechanism:** Track-change is gated on the unit already being in active-playback mode,
-and the *same source-select / `START_PLAYING` event that activates the unit* is what the
-radio sends around the time of first interaction. If the first `CHANGE_TRACK` arrives
-before activation has been applied, it's silently dropped:
-- **CD53:** `ui/cd53.c:226-241` — `CD53HandleUIButtonsNextPrev` only forwards to BT when
-  `context->mode == CD53_MODE_ACTIVE`; otherwise nothing happens.
-- **BMBT:** `ui/bmbt.c:3137-3147` — `CHANGE_TRACK` only forwards when
+**Mechanism:** Track-change is gated on the unit being in active-playback mode.
+In BMBT mode (**confirmed 2026-07-07: `GET UI` → Navigation**), **both** wheel and
+radio next/prev route through `RAD→CDC CHANGE_TRACK`, so they fail together on the same
+code path. If the first `CHANGE_TRACK` arrives before `START_PLAYING` has set the active
+state, it is silently dropped:
+- **BMBT:** `ui/bmbt.c:3138-3147` — `CHANGE_TRACK` only forwards to BT when
   `context->status.videoSource == BMBT_VIDEO_SOURCE_INTERNAL`. The `START_PLAYING` branch
-  just above (`bmbt.c:3125-3136`) is what sets `videoSource = INTERNAL` /
-  `playerMode = ACTIVE`. A first press racing ahead of that branch is dropped.
+  (`bmbt.c:3113-3136`) is what sets `videoSource = INTERNAL` / `playerMode = ACTIVE`.
+  Any `CHANGE_TRACK` that races ahead of that is dropped.
+- **CD53 (if applicable):** `ui/cd53.c:228, 252, 271` — all three forward-to-BT sites
+  gate on `context->mode == CD53_MODE_ACTIVE`.
 
-A secondary contributor: even once active, the BT side (AVRCP) may not be connected/
-playing yet on cold start, so an early `BTCommandPlaybackTrackNext` goes nowhere.
+Why the *steering-wheel press specifically* appears to wake it: in BMBT mode both inputs
+go through the same CDC path, so the wheel press should also be dropped. The most likely
+explanation is that the priming press coincides with the CDC announce timer firing
+(`HandlerTimerIBusCDCAnnounce`, `handler/handler_ibus.c:1995`) or the `START_PLAYING`
+arriving just after — making the *next* press succeed. An alternative is that the unit
+is configured in a mode where MFL→TEL is still active alongside BMBT; that path
+(`ui/cd53.c:606-626`) is separate and could have a different activation state.
 
-**Distinct from A1:** this is a deterministic *cold-start / first-press* race, not the
-intermittent mid-drive frame-loss of A1. Different cause, different fix.
+A secondary contributor: even after the UI is active, AVRCP may not be connected on cold
+start, so an early `BTCommandPlaybackTrackNext` goes nowhere regardless.
 
-**Confirm:** IBUS log on entering the car — does the first `CHANGE_TRACK` arrive while
-mode != ACTIVE (CD53) / videoSource != INTERNAL (BMBT), or while AVRCP is not yet
-connected? That decides UI-state-race vs BT-not-ready.
+**Distinct from A1:** this is a deterministic cold-start race, not mid-drive frame-loss.
+
+**Trace status (2026-07-07, in-car): the cold-start race was NOT exercised, and the I-Bus
+side is clean.** In `bluebus-capture-20260707-111348.log`, `START_PLAYING` fired at t=92975
+but the first wheel next-press wasn't until t=118783 — ~26 s into active mode, long past the
+activation window — so this capture cannot show the race. What it *does* show: **every wheel
+next-press forwarded correctly** — 7 wheel releases (`50 04 68 3B 01/21`) → 7 `RAD→CDC
+CHANGE_TRACK` frames (`68 05 18 38 0A 00`), 1:1, ~30 ms latency. So the wheel→RAD→CDC bus
+path is not where a "first press does nothing" is lost. Also 0 `ERR_RTX`/overflow (Tier A not
+involved). If a press still felt dead, the loss is **downstream of the I-Bus** — most likely
+AVRCP not yet connected/playing (`BTCommandPlaybackTrackNext` no-ops), which this capture
+can't see because `SET LOG BT` was off.
+
+**Confirm (revised — needs a proper cold-start capture):**
+1. `SET LOG IBUS ON` **and `SET LOG BT ON`**, then reproduce the *real* scenario: press wheel
+   next within ~1 s of selecting BlueBus / key-on, before dawdling.
+2. Check whether the first `CHANGE_TRACK` arrives while `videoSource != INTERNAL` (UI race) or
+   while AVRCP is disconnected (BT-not-ready). Those are different fixes.
 
 **Fix direction (do not fix blind):** if a `CHANGE_TRACK` arrives while not-yet-active,
-either apply activation and then forward the command, or ensure the unit marks itself
-active as soon as it is the radio's selected source — rather than dropping the event.
+either latch the command and forward it once activation completes, or ensure the unit
+marks itself active as soon as it is the radio's selected source — rather than dropping.
+If it's BT-not-ready, queue the first track command until AVRCP is connected.
 
 ### B4. [CONFIRMED-IN-CODE · S2 · FIXED] Version-string buffer overflow in About menu
 
@@ -216,6 +283,175 @@ and all five callers (cli.c ×3, bmbt.c, menu_singleline.c) now use it. Shipped 
 with the personal-fork version tag (`FIRMWARE_FORK_TAG`), which is why the size grew to 16.
 This is exactly the class of defect the `firmware-reviewer` agent is set up to catch
 (buffer/`snprintf`-size drift).
+
+### B5. [ROOT-CAUSE CONFIRMED · FIX APPLIED (unverified) · S2] BMBT menu clicks dead after toggling out of CarPlay (Carphonics VM desyncs `displayMode`)
+
+> **⚠️ 2026-07-07 update — critical context + a reverted fix.** This user runs BlueBus
+> alongside **Apple CarPlay via a Carphonics TV module** and is **in TV/video mode most of
+> the time** (CarPlay on the nav screen). So the `4F` monitor-control frames that drive
+> `displayMode = OFF` are **legitimate** (CarPlay really is the active video source) — *not*
+> the "routine GT chatter" an earlier draft assumed. A fix that force-re-asserted
+> `displayMode = ON` on any menu-select was **implemented and then REVERTED** because it could
+> draw the BlueBus menu **over CarPlay**. See the fix section below. The displayMode mechanism
+> is real; *why the BlueBus menu is visible/clickable while the firmware thinks TV is active*
+> is **not yet understood** and needs another capture + the video-routing facts.
+
+**Symptom (user-reported):** While navigating the BlueBus graphical menu (Devices /
+Dashboard / Settings), knob-clicks stop registering entirely. Workaround: cycle the audio
+source (Mode → Tape → FM → BlueBus), **sometimes twice**, and clicks work again.
+
+**Confirmed a state hang, not a reset** (in-car trace `bluebus-capture-20260707-111348.log`):
+`GET ERR` during the freeze returned `External (MCLR)`, the display never rebooted, and the
+CDC poll/response keepalive (`68 03 18 01` → `18 04 68 02 00 [SELF]`) ran healthy straight
+through. Also **exonerates Tier A** for this bug: 0 `ERR_RTX` / `TX Buffer Overflow` / `OERR`
+in the whole capture (1 `ERR_COL`). Not frame-loss.
+
+**Root cause (observed in the trace):** the GT periodically emits a monitor-control frame
+`… 4F 12` (`IBUS_CMD_GT_MONITOR_CONTROL = 0x4F`, `lib/ibus.c:368-370`; DB1 low-nibble = 2).
+`BMBTIBusMonitorStatus` treats that as "external video selected" and sets
+`displayMode = BMBT_DISPLAY_OFF` (`bmbt.c:3314-3315` TV branch or `3329-3331` nibble-2 branch;
+only runs while `playerMode == ACTIVE`, `3311`). With `displayMode == OFF`, **two things gate
+off at once**:
+1. `BMBTIBusMenuSelect` drops every release — the whole action block is under
+   `if (displayMode == BMBT_DISPLAY_ON)` (`bmbt.c:3394`). The knob select frames still arrive
+   on the bus (`3B 06 68 31 61 00 40 …`) but produce no menu redraw.
+2. The auto-recovery timer `BMBTTimerMenuWrite` is also gated on `displayMode == ON`
+   (`bmbt.c:4009-4010`), so `context->menu` never re-initialises either. The menu text stays
+   on the GT (it holds the last write), so the user sees a live menu that ignores clicks.
+
+The DB1 low-nibble is the video source (`lib/ibus.h:108-110`): `0 = NAV_GT`, `1 = TV`,
+`2 = VM_GT`. **Both** frames this GT emits drive `displayMode` OFF — `4F 12` (nibble 2 =
+VM_GT) via the nibble-2 branch (`bmbt.c:3375-3377`), and the paired `4F 11` (nibble 1 = TV)
+via the TV branch (`bmbt.c:3360-3362`, which also returns). Nothing in the normal path turns
+`displayMode` back **on** for these; only `START_PLAYING` (`bmbt.c:3133`) or a `DST == JNAV`
+monitor frame (`bmbt.c:3367-3374`) does — which is why the **source cycle** recovers it.
+
+**Why "sometimes twice" (this is the clincher, straight from the log):**
+| t (ms)  | event                               | effect            |
+|---------|-------------------------------------|-------------------|
+| 130867  | `3B 04 F0 4F 12`                    | displayMode → OFF → freeze begins |
+| 134680–255457 | ~20 knob selects (idx0/1/2)   | **no reaction** (no redraw) |
+| 232775  | `START_PLAYING` (1st source cycle)  | displayMode → ON  |
+| **244211** | `3B 04 F0 4F 12` **after** the START | **displayMode → OFF again** |
+| 246262  | knob select                          | still dead        |
+| 258445  | `START_PLAYING` (2nd source cycle)  | displayMode → ON  |
+| 261066+ | knob selects                         | **work** (redraw ~147 ms later) — no `4F 12` intervened |
+
+So the first cycle *did* re-enable clicks momentarily, but a spurious `4F 12` knocked
+`displayMode` back OFF before the user clicked; the second cycle happened to have a clean
+window. That non-determinism is exactly the "once or twice."
+
+**The `4F` frames are legitimate (CarPlay), not chatter.** In the trace the monitor-control
+frames break down as (DB1 low-nibble = video source, `ibus.h:108-110`):
+- `… F0 4F 12` (VM_GT) and `… F0 4F 11` (TV) — from GT (`3B`) **and from `0xED`** (suspected
+  Carphonics TV module) — each drives `displayMode = OFF`. With CarPlay as a real TV source,
+  these are correct reports, not spurious.
+- `3B 05 BB 4F 02` — **DST = JNAV (`0xBB`)** → the one branch that sets `displayMode = ON`
+  (`bmbt.c:3367-3374`). Seen once at t=95594, i.e. during initial source-select, **not**
+  during the freeze→recovery.
+
+**Setup (user, 2026-07-07):** BlueBus runs alongside **Apple CarPlay on a Carphonics Video
+Module** (I-Bus device `0xED = IBUS_DEVICE_VM`). The user toggles CarPlay on/off with the
+radio **"telephone" button** (BMBT button `0x08/0x88`, seen as `F0 04 FF 48 08/88`). When
+clicks are dead, the user has toggled **TV mode OFF** and the **BlueBus menu (Dashboard/
+Devices/Settings) is what's physically on screen**.
+
+**The toggle ↔ `4F` correlation (from the trace):** every TEL press is immediately followed by
+monitor-control `4F` frames from the GT (`3B`) and/or VM (`0xED`), and they **always assert
+TV/VM (nibble 1/2), in *both* toggle directions** — there is **no** NAV_GT (`4F 10`) frame and
+**no** `0x45` screen-mode frame at the toggle points, and DB2 is constant `0x11`:
+
+| TEL press (t) | `4F` after            | user-visible result |
+|---------------|-----------------------|---------------------|
+| 130856        | GT `4F 12`, VM `4F 11`| (toggling)          |
+| 150427        | VM `4F 12`            | (toggling)          |
+| 244200        | GT `4F 12`, VM `4F 11`| (toggling)          |
+
+So when the user presses TEL to turn CarPlay **off** and show BlueBus, the VM **still** fires a
+`4F` that `BMBTIBusMonitorStatus` reads as "external video active → `displayMode = OFF`"
+(`bmbt.c:3360-3362`/`3375-3377`). **BlueBus disables its own UI at the exact moment it should
+enable it.** Nothing (no NAV_GT frame, no JNAV frame) ever restores `displayMode = ON`, so
+clicks stay dead until `START_PLAYING` (source cycle) overrides it.
+
+**Option A (heal `displayMode` on menu-select) — CONFIRMED UNSAFE, permanently ruled out.**
+The user has **no touchscreen** and drives CarPlay with the **same physical knob** (rotate =
+move between on-screen elements, click = select). So knob use while CarPlay is displayed puts
+the *same* `3B .. 68 31 61 ..` menu-select frames on the bus as BlueBus-menu use. BlueBus cannot
+distinguish a CarPlay click from a BlueBus-menu click, so any "heal on click" fix would paint
+the BlueBus menu over CarPlay mid-use. The reverted self-heal in `BMBTIBusMenuSelect` must not
+be re-applied. `ui/bmbt.c` is back to stock.
+
+**What's confirmed:** the failure mechanism (displayMode latched OFF gates the click handler
+`3394` and recovery timer `4009-4010`); the TEL↔`4F` correlation; and that neither candidate
+"video returned to nav-GT" signal exists (no NAV_GT `4F 10`, no `0x45` frame at toggles, VM
+DB2 constant `0x11`).
+
+**CONFIRMED signal (labelled capture `bluebus-capture-20260707-153508.log`, 5/5 toggles):**
+the **GT (`0x3B`) emits a `4F 12` monitor-control frame only when switching *to* CarPlay**;
+switching *back* to BlueBus produces **no GT frame** — only the VM (`0xED`) heartbeat.
+
+| TEL press (t) | GT `4F 12`? | labelled direction (marker + next action) |
+|---------------|-------------|--------------------------------------------|
+| 350832        | no (VM only)| → **BlueBus** (then Dashboard click)       |
+| 417060        | **yes**     | → **CarPlay** (then knob use)              |
+| 467937        | no (VM only)| → **BlueBus** (then click)                 |
+| 523271        | **yes**     | → **CarPlay** (then knob)                  |
+| 546876        | no (VM only)| → **BlueBus** (then click)                 |
+
+Also confirmed: the knob emits `SELECT` frames in **both** CarPlay and BlueBus (e.g. SELECT i1
+at t=310520 during CarPlay), which is why "heal on click" was correctly abandoned.
+
+So the two authoritative facts for a fix:
+- **`displayMode = OFF` should be driven only by the GT (`0x3B`) `4F` frame** (CarPlay shown).
+  The VM (`0xED`) `4F` frames are the Carphonics module's own heartbeat and must be ignored for
+  displayMode — they fire even after the user has switched back to nav-GT, and today they (and
+  the GT one) hit `BMBTIBusMonitorStatus` with no source check.
+- **Returning to BlueBus has no video-bus signal** — the only event is the **TEL button
+  release** (`F0 04 FF 48 88`). Note the existing TEL handler (`bmbt.c:3050-3054`) is gated on
+  `videoSource == BMBT_VIDEO_SOURCE_INTERNAL`, so it is **skipped while CarPlay is showing** —
+  which is exactly why the return is never handled.
+
+**Prior art in the tree:** BlueBus already has a Carphonics integration — the **DISPLAY button**
+(`bmbt.c:3019-3036`) toggles CarPlay via `IBusCommandVMModeSet(CARPHONICS_ENABLE/DISABLE)` and,
+on the OFF→ON branch, restores `displayMode`/`videoSource`, resets the menu, and repaints. This
+user's hardware toggles CarPlay with the **telephone** button instead, which goes to the radio/VM
+directly and bypasses that path — so BlueBus's `displayMode` desyncs. The fix mirrors the
+DISPLAY-button restore, driven from the TEL button.
+
+**Fix (APPLIED 2026-07-07, unverified — needs an MPLAB X build + on-hardware capture).**
+Two changes, applied directly (user chose no config gate; it's a personal-fork / CarPlay setup):
+1. **`lib/ibus.c` `IBusHandleVMMessage`** — removed the `IBUS_CMD_GT_MONITOR_CONTROL` branch so
+   the **VM (`0xED`) heartbeat no longer drives `displayMode`/`ibus->videoSource`** (comment left
+   in place). The **GT** path (`IBusHandleGTMessage`) remains the authority. This also closes the
+   `ibus->videoSource` leak (only reader is `bmbt.c:3314`). No-op for stock installs (their `4F`
+   comes from the GT, not a VM).
+2. **`ui/bmbt.c` `BMBTIBusBMBTButtonPress`** — on **`IBUS_DEVICE_BMBT_BUTTON_TEL_PRESS` while
+   `displayMode == OFF` AND `context->ibus->videoSource == IBUS_VIDEO_SOURCE_VM_GT` AND
+   `callStatus == BT_CALL_INACTIVE`** (inside the existing `playerMode == ACTIVE` block), restore
+   `displayMode = ON` + `videoSource = INTERNAL`, reset menu, `BMBTSetRADMenuStatus(…OFF)`, and
+   repaint (`BMBTTriggerWriteHeader` + `BMBTTriggerWriteMenu`). Keyed on the **press** (not
+   release) so the pre-toggle `displayMode` is read before the GT `4F` lands; skips while a call
+   is ringing/active. **No `IBusCommandVMModeSet`** — the button already toggled the VM in
+   hardware.
+   - **The `videoSource == VM_GT` guard is essential (code review catch):** `displayMode == OFF`
+     alone also means a *genuine external TV* (`videoSource == TV`, `= 1`) or a DISPLAY-button
+     hide — forcing ON there would draw the BlueBus menu over real external video (the earlier
+     reverted regression). CarPlay = VM_GT (`= 2`), set by the GT's `4F 12` going in and never
+     rewritten coming back (the VM write was removed in change 1), so the guard fires on
+     return-from-CarPlay only. Verified 5/5 against the labelled capture (350832/467937/546876
+     OFF+VM_GT→restore; 417060/523271 ON→skip). Symbols + brace/paren balance checked; **not yet
+     compiled (no XC16 locally) or run**.
+
+**Verify:** MPLAB X build → flash 1.4.34 → in the car, CarPlay → TEL to BlueBus → click a menu
+item immediately. Expect: clicks work without a source cycle. With `SET LOG UI/IBUS ON`, the VM
+`4F` frames should no longer precede a freeze, and the menu repaints right after the TEL press.
+Regression checks: (a) TEL still answers an incoming call while CarPlay is up; (b) going *to*
+CarPlay (TEL while BlueBus shown) still hides BlueBus (GT `4F 12` path); (c) the DISPLAY-button
+toggle still works.
+
+> **Note on the Capture-1 "sometimes twice" table above:** those `4F 12` at t=130856/244211 were
+> **GT** frames — under the confirmed rule they were *real* toggles to CarPlay, not spurious
+> re-breaks. That table predates the labelled understanding; the CONFIRMED section is authoritative.
 
 ---
 
