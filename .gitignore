@@ -19,3 +19,13 @@
 /hardware/v*/BlueBus.*#*
 /hardware/v*/BlueBus.bom
 /hardware/eagle.epf
+
+# Local dev environment / tooling artifacts (not for the repo)
+.venv/
+/utility/__pycache__/
+.serena/
+.superpowers/
+/graphify-out/
+# Toolchain installers (huge binaries — fetch from vendor, don't commit)
+/MPLABX-*-installer.*
+/xc16-*-installer.*

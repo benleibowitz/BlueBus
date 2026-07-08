@@ -212,60 +212,96 @@ latch and subsequent track changes misbehave.
 press is interpreted correctly. Candidate for the same idempotent press/release helper
 proposed in IMPROVEMENTS #2.
 
-### B3. [HYPOTHESIS · S2] Cold-start next-prev unresponsive until steering-wheel press "wakes" it
+### B3. [FIX APPLIED · UNVERIFIED IN CAR · S2] Media transport (play/pause + first next/prev) dead while CarPlay owns the display — reactivation branch steals the first press
 
-**Symptom (user-reported):** On starting the car, **both** steering-wheel and radio
-next/prev are dead. Pressing a steering-wheel next/prev button once seems to "wake" the
-unit and after that both inputs work normally. The priming press itself may or may not
-change the track (it might also be the lost event). This is consistently a cold-start
-scenario, not a mid-drive intermittent (that's A1).
+> **✅ FIX APPLIED (2026-07-08, not yet flashed/tested in car; firmware-reviewer: "ship").**
+> Both halves re-gate transport on *audio* ownership (`cdChangerFunction != IBUS_CDC_FUNC_NOT_PLAYING`)
+> instead of *display* ownership:
+> - **play/pause:** new block at top of `BMBTIBusBMBTButtonPress` (`ui/bmbt.c:3000-3009`),
+>   negated-guarded (`!(playerMode==ACTIVE && videoSource==INTERNAL)`) so the in-ACTIVE
+>   handler can't also fire — no double toggle.
+> - **next/prev:** new FIRST branch in `BMBTIBusCDChangerStatus` (`ui/bmbt.c:3142-3161`),
+>   handling `CHANGE_TRACK` before the reactivation branch → first tap skips, display stays
+>   on CarPlay. Old `videoSource==INTERNAL`-gated track branch removed.
+>
+> Verify like B5: flash, then an in-car capture — with CarPlay foregrounded, first
+> play/pause and first next/prev should work and **not** pull the screen back to BlueBus.
 
-**Mechanism:** Track-change is gated on the unit being in active-playback mode.
-In BMBT mode (**confirmed 2026-07-07: `GET UI` → Navigation**), **both** wheel and
-radio next/prev route through `RAD→CDC CHANGE_TRACK`, so they fail together on the same
-code path. If the first `CHANGE_TRACK` arrives before `START_PLAYING` has set the active
-state, it is silently dropped:
-- **BMBT:** `ui/bmbt.c:3138-3147` — `CHANGE_TRACK` only forwards to BT when
-  `context->status.videoSource == BMBT_VIDEO_SOURCE_INTERNAL`. The `START_PLAYING` branch
-  (`bmbt.c:3113-3136`) is what sets `videoSource = INTERNAL` / `playerMode = ACTIVE`.
-  Any `CHANGE_TRACK` that races ahead of that is dropped.
-- **CD53 (if applicable):** `ui/cd53.c:228, 252, 271` — all three forward-to-BT sites
-  gate on `context->mode == CD53_MODE_ACTIVE`.
+**Symptom (user-reported):** When BlueBus owns the *audio* but CarPlay/TV owns the *display*
+(the user's normal state — CarPlay on the nav screen via the Carphonics VM), media control is
+dead:
+- **play/pause won't work at all**,
+- **next/prev doesn't work on the *first* tap, but works on the 2nd+ tap**,
+- **after that 2nd next/prev tap, play/pause starts working too.**
+Most visible at car start and after toggling BlueBus→CarPlay. Distinct from A1 (mid-drive
+frame-loss) and B5 (menu clicks — fixed/verified).
 
-Why the *steering-wheel press specifically* appears to wake it: in BMBT mode both inputs
-go through the same CDC path, so the wheel press should also be dropped. The most likely
-explanation is that the priming press coincides with the CDC announce timer firing
-(`HandlerTimerIBusCDCAnnounce`, `handler/handler_ibus.c:1995`) or the `START_PLAYING`
-arriving just after — making the *next* press succeed. An alternative is that the unit
-is configured in a mode where MFL→TEL is still active alongside BMBT; that path
-(`ui/cd53.c:606-626`) is separate and could have a different activation state.
+**Root cause — CONFIRMED from capture `bluebus-capture-20260708-100008.log`** (SET LOG
+IBUS+BT+UI, BlueBus→CarPlay switch, reproduced live). Two independent gates, both keyed on
+**display** ownership when they should key on **audio** ownership. *(Line numbers below are
+**pre-fix**; the reactivation branch is now at `:3179-3202` and the old track branch was
+removed — see the fix note at the top of B3 for current locations.)*
 
-A secondary contributor: even after the UI is active, AVRCP may not be connected on cold
-start, so an early `BTCommandPlaybackTrackNext` goes nowhere regardless.
+1. **play/pause** (`ui/bmbt.c:2993` + `:2999`) sits inside `if (playerMode == BMBT_MODE_ACTIVE)`
+   *and* requires `videoSource == BMBT_VIDEO_SOURCE_INTERNAL`. While CarPlay owns the display,
+   `playerMode == INACTIVE` and `videoSource == EXTERNAL`, so the toggle never fires.
+   *(Capture: PLAYPAUSE @620006 → zero BT activity.)*
 
-**Distinct from A1:** this is a deterministic cold-start race, not mid-drive frame-loss.
+2. **next/prev** — the real subtlety. `BMBTIBusCDChangerStatus` (`ui/bmbt.c:3121`) is an
+   else-if chain. The **reactivation branch** (`:3142-3165`) fires when
+   `cdChangerFunction == IBUS_CDC_FUNC_PLAYING && playerMode == INACTIVE` — which is exactly
+   the CarPlay state (BlueBus owns audio, `cdChangerFunction` stays `PLAYING`/0x09, but
+   `playerMode == INACTIVE`). So the **first `CHANGE_TRACK` is consumed by reactivation**: it
+   sets `playerMode = ACTIVE`, `videoSource = INTERNAL`, and **writes the BlueBus menu to the
+   GT** (`BMBTTriggerWriteMenu`) — but **does not change the track**. Only the **second**
+   `CHANGE_TRACK` (now `playerMode == ACTIVE`) falls through to the real track branch
+   (`:3166-3176`) and forwards to BT.
 
-**Trace status (2026-07-07, in-car): the cold-start race was NOT exercised, and the I-Bus
-side is clean.** In `bluebus-capture-20260707-111348.log`, `START_PLAYING` fired at t=92975
-but the first wheel next-press wasn't until t=118783 — ~26 s into active mode, long past the
-activation window — so this capture cannot show the race. What it *does* show: **every wheel
-next-press forwarded correctly** — 7 wheel releases (`50 04 68 3B 01/21`) → 7 `RAD→CDC
-CHANGE_TRACK` frames (`68 05 18 38 0A 00`), 1:1, ~30 ms latency. So the wheel→RAD→CDC bus
-path is not where a "first press does nothing" is lost. Also 0 `ERR_RTX`/overflow (Tier A not
-involved). If a press still felt dead, the loss is **downstream of the I-Bus** — most likely
-AVRCP not yet connected/playing (`BTCommandPlaybackTrackNext` no-ops), which this capture
-can't see because `SET LOG BT` was off.
+**Proof (redraw signature on the bus):** every first `CHANGE_TRACK` (`68 05 18 38 0A 00`)
+after a switch is immediately followed by a full menu write to the GT — `68 .. 3B 21 61 ..`
+frames for `Main Menu` / `Dashboard` / `Devices` / `Settings` (t=573233-573285 and
+t=637177-637229). That is the `BMBTTriggerWriteMenu` fingerprint = reactivation branch,
+**no** BT skip. The *second* tap (@661825) produces a BT AVRCP change and **only** small
+`3B A5 62` now-playing updates — **no `3B 21 61` menu write** = the real track branch. So the
+first tap always reactivates, the second always skips. (This corrects an earlier theory that
+`videoSource` alone was the gate, and a summary note that `cdChangerFunction` was the
+discriminator — it is *constant* `PLAYING` throughout, which is why it is the right *fix*
+signal but not the working/dead *discriminator*.)
 
-**Confirm (revised — needs a proper cold-start capture):**
-1. `SET LOG IBUS ON` **and `SET LOG BT ON`**, then reproduce the *real* scenario: press wheel
-   next within ~1 s of selecting BlueBus / key-on, before dawdling.
-2. Check whether the first `CHANGE_TRACK` arrives while `videoSource != INTERNAL` (UI race) or
-   while AVRCP is disconnected (BT-not-ready). Those are different fixes.
+**Nasty side effect:** the reactivation redraw tries to paint the BlueBus menu over CarPlay
+(it asserts `videoSource = INTERNAL` and writes the GT menu). The user does **not** want the
+display yanked back to BlueBus when they skip a track while looking at CarPlay maps.
 
-**Fix direction (do not fix blind):** if a `CHANGE_TRACK` arrives while not-yet-active,
-either latch the command and forward it once activation completes, or ensure the unit
-marks itself active as soon as it is the radio's selected source — rather than dropping.
-If it's BT-not-ready, queue the first track command until AVRCP is connected.
+**Discriminator between the two switches in the capture** (why one switch felt like it
+"worked"): only a **GT-sourced** `4F` monitor-control frame flips `context->status.videoSource`
+EXTERNAL (VM-sourced `4F` is ignored since the B5 fix). Switch-1 (t=540226) saw only a
+VM-sourced `4F`, switch-2 (t=590507) saw a **GT-sourced** `4F 12`. But this only changes
+whether play/pause and the track *branch* are gated — the **first-tap-reactivation is present
+in both** (redraw signature confirms it), so it is the dominant, always-present half of the bug.
+
+**Why `cdChangerFunction` is the correct fix signal:** it is set only by the RAD's CDC
+commands (`lib/ibus.c:762-769`): `START→PLAYING(0x09)`, `PAUSE→PAUSE(0x0C)`,
+`STOP→NOT_PLAYING(0x02)`. `PLAYING`/`PAUSE` ⇒ the radio has the CDC (BlueBus) selected as its
+audio source; `NOT_PLAYING` ⇒ deselected. So gating transport on
+`cdChangerFunction == PLAYING (|| PAUSE)` forwards to BT exactly when BlueBus owns the audio
+and stays silent when the radio is on FM/Tape/etc. — which is the safety the earlier note
+worried about.
+
+**Fix direction (decouple transport from display; DO NOT yank the display):**
+- **play/pause:** forward `BTCommandPlaybackToggle` when BlueBus owns the audio
+  (`cdChangerFunction == PLAYING`/`PAUSE`), independent of `playerMode`/`videoSource`. Take
+  care not to double-toggle with the existing in-`ACTIVE` handler, and not to disturb the
+  TEL/call handling that shares this function.
+- **next/prev:** forward the track skip to BT whenever `cdChangerFunction == PLAYING`, and
+  **do not** let a `CHANGE_TRACK` fall into the reactivation branch (handle `CHANGE_TRACK`
+  before / independently of reactivation, or suppress reactivation's menu redraw when the
+  display is externally owned) — so the first tap skips a track and the screen stays on CarPlay.
+
+**Open item (does not block the fix):** what sets `playerMode = INACTIVE` on the switch into
+CarPlay is not pinned to a single line (the GT `4F` handler `BMBTIBusMonitorStatus` doesn't
+obviously touch it) — but the fix above does not depend on it, since it keys on
+`cdChangerFunction`, not `playerMode`. For reference (pre-CarPlay CD53 path): `ui/cd53.c:228,
+252, 271` gate forward-to-BT on `mode == CD53_MODE_ACTIVE`; not exercised here (UI = BMBT).
 
 ### B4. [CONFIRMED-IN-CODE · S2 · FIXED] Version-string buffer overflow in About menu
 
@@ -284,7 +320,11 @@ with the personal-fork version tag (`FIRMWARE_FORK_TAG`), which is why the size 
 This is exactly the class of defect the `firmware-reviewer` agent is set up to catch
 (buffer/`snprintf`-size drift).
 
-### B5. [ROOT-CAUSE CONFIRMED · FIX APPLIED (unverified) · S2] BMBT menu clicks dead after toggling out of CarPlay (Carphonics VM desyncs `displayMode`)
+### B5. [FIX VERIFIED IN CAR · 2026-07-07 · S2] BMBT menu clicks dead after toggling out of CarPlay (Carphonics VM desyncs `displayMode`)
+
+> **✅ VERIFIED (2026-07-07):** built (1.4.34-bl1) + flashed + tested in the car — menu
+> clicking (Dashboard/Settings/Devices) now works after toggling out of CarPlay. Ready to
+> merge `fix/b5-carplay-displaymode` → `master`. Details below.
 
 > **⚠️ 2026-07-07 update — critical context + a reverted fix.** This user runs BlueBus
 > alongside **Apple CarPlay via a Carphonics TV module** and is **in TV/video mode most of
