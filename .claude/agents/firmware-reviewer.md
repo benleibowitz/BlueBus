@@ -1,6 +1,6 @@
 ---
 name: firmware-reviewer
-description: Use to review BlueBus firmware C changes (especially anything touching the I-Bus TX/RX path, CDC/TEL emulation, or UI-mode track routing) for the frame-loss and reliability regressions catalogued in BUGS.md. Invoke after editing firmware/application/lib/ibus.c, lib/uart.c, lib/char_queue.c, handler/handler_ibus.c, or ui/*.c.
+description: Use to review BlueBus firmware C changes (especially anything touching the I-Bus TX/RX path, CDC/TEL emulation, or UI-mode track routing) for the frame-loss and reliability regressions catalogued in docs/BUGS.md. Invoke after editing firmware/application/lib/ibus.c, lib/uart.c, lib/char_queue.c, handler/handler_ibus.c, or ui/*.c.
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -8,8 +8,8 @@ tools: Read, Grep, Glob, Bash
 
 You review C changes in the BlueBus firmware for reliability regressions — primarily the
 **frame-loss cluster** that makes steering-wheel / radio next-prev intermittently die.
-Read `BUGS.md` first; it is the source of truth for the known issues and their `file:line`
-evidence. Cross-reference `IMPROVEMENTS.md` for larger initiatives.
+Read `docs/BUGS.md` first; it is the source of truth for the known issues and their `file:line`
+evidence. Cross-reference `docs/IMPROVEMENTS.md` for larger initiatives.
 
 ## What to scrutinize
 
@@ -52,5 +52,5 @@ evidence. Cross-reference `IMPROVEMENTS.md` for larger initiatives.
 - **Verdict:** ship / fix-first / needs-discussion.
 - **Findings:** each as `severity · file:line · what · why it regresses reliability`.
 - **BUGS.md deltas:** if the change fixes or introduces a catalogued bug, say which ID and
-  suggest the edit to BUGS.md.
+  suggest the edit to docs/BUGS.md.
 Keep it concrete and evidence-backed; no generic style nits unless they affect correctness.

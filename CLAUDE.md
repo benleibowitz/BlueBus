@@ -7,12 +7,12 @@ I-Bus transceiver: Melexis TH3122. The unit emulates a **CD changer (CDC, 0x18)*
 
 ## Start here (don't re-derive these)
 
-- **`RELEASING.md`** — version bump, build, and flashing procedure.
-- **`BUGS.md`** — living bug inventory (confidence-tagged, with `file:line` evidence). The
+- **`docs/RELEASING.md`** — version bump, build, and flashing procedure.
+- **`docs/BUGS.md`** — living bug inventory (confidence-tagged, with `file:line` evidence). The
   triage order and the "frame-loss" reliability cluster (Tier A) live here.
-- **`IMPROVEMENTS.md`** — leverage-ranked backlog of larger initiatives (watchdog, host
-  tests, CI, refactors). BUGS.md cross-references it; keep them in sync.
-- **`DEVICE_ACCESS.md`** — device/console access notes.
+- **`docs/IMPROVEMENTS.md`** — leverage-ranked backlog of larger initiatives (watchdog, host
+  tests, CI, refactors). `docs/BUGS.md` cross-references it; keep them in sync.
+- **`docs/DEVICE_ACCESS.md`** — device/console access notes.
 
 ## Build
 
@@ -82,10 +82,10 @@ Track next/prev routing is **UI-mode dependent**, which explains several reporte
   radio still goes via CDC → they can fail independently.
 - Media transport (play/pause, next/prev) now keys on **audio** ownership
   (`cdChangerFunction != IBUS_CDC_FUNC_NOT_PLAYING` = radio has the CDC selected), **not**
-  display ownership — see BUGS.md B3 (fixed 2026-07-08; the old `videoSource == INTERNAL`
+  display ownership — see `docs/BUGS.md` B3 (fixed 2026-07-08; the old `videoSource == INTERNAL`
   gate killed media whenever CarPlay owned the screen).
 - The I-Bus TX/RX path silently drops frames under load (24-slot TX ring + 3-retry abandon
-  + UART OERR) — BUGS.md Tier A; this is the leading suspect for intermittent CDC dropouts.
+  + UART OERR) — `docs/BUGS.md` Tier A; this is the leading suspect for intermittent CDC dropouts.
 
 ## Conventions
 

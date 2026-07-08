@@ -5,7 +5,7 @@ description: Use when cutting a new BlueBus firmware release — bumps the versi
 
 # Release BlueBus firmware (personal fork)
 
-Encodes `RELEASING.md` plus the **personal-fork versioning** scheme. This skill *prepares a
+Encodes `docs/RELEASING.md` plus the **personal-fork versioning** scheme. This skill *prepares a
 build*; the `flash-firmware` skill *deploys* it. The two are deliberately separate:
 
 ```
@@ -36,7 +36,7 @@ the single-line About menu.
 > `CONFIG_FIRMWARE_VERSION_STRING_SIZE` (config.h). If you ever lengthen the tag, bump that
 > one constant — do **not** hardcode a new size in any single caller, or the `snprintf`
 > size and the buffers drift apart (that drift previously caused a real overflow; see
-> BUGS.md). The BMBT menu field is `BMBT_MENU_STRING_MAX_SIZE` (16) and renders `"FW: %s"`,
+> docs/BUGS.md). The BMBT menu field is `BMBT_MENU_STRING_MAX_SIZE` (16) and renders `"FW: %s"`,
 > so keep `len("FW: ") + version` ≤ 16 (a 4-char tag like `-bl1` leaves room for `1.4.34`).
 
 ## One-time setup (already done — verify it's present)

@@ -2995,7 +2995,7 @@ void BMBTIBusBMBTButtonPress(void *ctx, uint8_t *pkt)
     // button even if CarPlay or another external source owns the screen (in that
     // state playerMode is INACTIVE / videoSource is EXTERNAL, so the in-ACTIVE
     // handler below never runs). Mirrors the CHANGE_TRACK handling in
-    // BMBTIBusCDChangerStatus (BUGS.md B3). The negated guard makes this fire only
+    // BMBTIBusCDChangerStatus (docs/BUGS.md B3). The negated guard makes this fire only
     // when the in-ACTIVE handler would not, so a track is never toggled twice.
     if (
         pkt[IBUS_PKT_DB1] == IBUS_DEVICE_BMBT_BUTTON_PLAY_PAUSE &&
@@ -3057,7 +3057,7 @@ void BMBTIBusBMBTButtonPress(void *ctx, uint8_t *pkt)
         // On installs where the telephone button (not the DISPLAY button) toggles a
         // CarPlay/Carphonics video module, that toggle happens in the radio/VM directly,
         // so our displayMode desyncs: returning from CarPlay leaves displayMode OFF and
-        // every menu click is silently dropped until an audio-source cycle (BUGS.md B5).
+        // every menu click is silently dropped until an audio-source cycle (docs/BUGS.md B5).
         // Sync on the TEL *press* -- at that instant displayMode still holds the pre-toggle
         // state (the GT's monitor-control 4F frame lands a few ms later). If we were hidden
         // *by the video module specifically* (ibus->videoSource == VM_GT, set by the GT's
@@ -3153,7 +3153,7 @@ void BMBTIBusCDChangerStatus(void *ctx, uint8_t *pkt)
         // that branch's `cdChangerFunction == PLAYING && playerMode == INACTIVE`
         // clause and is consumed to redraw the BlueBus menu over CarPlay instead
         // of skipping a track -- the "first tap does nothing, second tap works"
-        // bug, and it yanked the display back to BlueBus (BUGS.md B3).
+        // bug, and it yanked the display back to BlueBus (docs/BUGS.md B3).
         if (pkt[IBUS_PKT_DB2] == 0x00) {
             BTCommandPlaybackTrackNext(context->bt);
         } else {

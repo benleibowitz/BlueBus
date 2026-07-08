@@ -212,9 +212,9 @@ latch and subsequent track changes misbehave.
 press is interpreted correctly. Candidate for the same idempotent press/release helper
 proposed in IMPROVEMENTS #2.
 
-### B3. [FIX APPLIED · UNVERIFIED IN CAR · S2] Media transport (play/pause + first next/prev) dead while CarPlay owns the display — reactivation branch steals the first press
+### B3. [FIX VERIFIED IN CAR · 2026-07-08 · S2] Media transport (play/pause + first next/prev) dead while CarPlay owns the display — reactivation branch steals the first press
 
-> **✅ FIX APPLIED (2026-07-08, not yet flashed/tested in car; firmware-reviewer: "ship").**
+> **✅ VERIFIED (2026-07-08):** flashed as 1.4.34-bl2, confirmed working in the car.
 > Both halves re-gate transport on *audio* ownership (`cdChangerFunction != IBUS_CDC_FUNC_NOT_PLAYING`)
 > instead of *display* ownership:
 > - **play/pause:** new block at top of `BMBTIBusBMBTButtonPress` (`ui/bmbt.c:3000-3009`),
@@ -223,9 +223,6 @@ proposed in IMPROVEMENTS #2.
 > - **next/prev:** new FIRST branch in `BMBTIBusCDChangerStatus` (`ui/bmbt.c:3142-3161`),
 >   handling `CHANGE_TRACK` before the reactivation branch → first tap skips, display stays
 >   on CarPlay. Old `videoSource==INTERNAL`-gated track branch removed.
->
-> Verify like B5: flash, then an in-car capture — with CarPlay foregrounded, first
-> play/pause and first next/prev should work and **not** pull the screen back to BlueBus.
 
 **Symptom (user-reported):** When BlueBus owns the *audio* but CarPlay/TV owns the *display*
 (the user's normal state — CarPlay on the nav screen via the Carphonics VM), media control is

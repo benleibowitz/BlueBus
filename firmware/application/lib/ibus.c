@@ -920,7 +920,7 @@ static void IBusHandleVMMessage(IBus_t *ibus, uint8_t *pkt)
     // With a CarPlay/Carphonics video module (0xED), the VM broadcasts monitor-control
     // frames as a heartbeat even after the user has switched the display back to the
     // nav-GT (BlueBus) -- which wrongly forced displayMode OFF and killed menu clicks
-    // (see BUGS.md B5). The GT (0x3B) is the authority for video routing and is handled
+    // (see docs/BUGS.md B5). The GT (0x3B) is the authority for video routing and is handled
     // in IBusHandleGTMessage; the return-to-BlueBus is synced from the TEL button in
     // BMBTIBusBMBTButtonPress (bmbt.c).
     } else if (
