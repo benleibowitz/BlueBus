@@ -45,8 +45,8 @@ Open a plain serial terminal at **115200 8N1**:
 
 ```bash
 screen /dev/ttyUSB0 115200
-# or: picocom -b 115200 /dev/ttyUSB0
-# or: minicom -D /dev/ttyUSB0 -b 115200
+# (picocom/minicom are NOT installed on this box — only `screen`)
+# non-interactive alternative: drive the CLI with .venv/bin/python + pyserial
 ```
 
 You get a `#` prompt — an interactive CLI, not just a log stream.

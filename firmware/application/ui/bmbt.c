@@ -2990,6 +2990,23 @@ void BMBTBTReady(void *ctx, uint8_t *tmp)
 void BMBTIBusBMBTButtonPress(void *ctx, uint8_t *pkt)
 {
     BMBTContext_t *context = (BMBTContext_t *) ctx;
+    // Media transport keys on *audio* ownership, not *display* ownership: when the
+    // radio has the CDC (BlueBus) selected as its source, honor the PLAY/PAUSE
+    // button even if CarPlay or another external source owns the screen (in that
+    // state playerMode is INACTIVE / videoSource is EXTERNAL, so the in-ACTIVE
+    // handler below never runs). Mirrors the CHANGE_TRACK handling in
+    // BMBTIBusCDChangerStatus (BUGS.md B3). The negated guard makes this fire only
+    // when the in-ACTIVE handler would not, so a track is never toggled twice.
+    if (
+        pkt[IBUS_PKT_DB1] == IBUS_DEVICE_BMBT_BUTTON_PLAY_PAUSE &&
+        context->ibus->cdChangerFunction != IBUS_CDC_FUNC_NOT_PLAYING &&
+        !(
+            context->status.playerMode == BMBT_MODE_ACTIVE &&
+            context->status.videoSource == BMBT_VIDEO_SOURCE_INTERNAL
+        )
+    ) {
+        BTCommandPlaybackToggle(context->bt);
+    }
     if (context->status.playerMode == BMBT_MODE_ACTIVE) {
         if (
             (
@@ -3122,7 +3139,27 @@ void BMBTIBusCDChangerStatus(void *ctx, uint8_t *pkt)
 {
     BMBTContext_t *context = (BMBTContext_t *) ctx;
     uint8_t requestedCommand = pkt[IBUS_PKT_DB1];
-    if (requestedCommand == IBUS_CDC_CMD_STOP_PLAYING) {
+    if (
+        (
+            requestedCommand == IBUS_CDC_CMD_CHANGE_TRACK ||
+            requestedCommand == IBUS_CDC_CMD_CHANGE_TRACK_BLAUPUNKT
+        ) &&
+        context->ibus->cdChangerFunction != IBUS_CDC_FUNC_NOT_PLAYING
+    ) {
+        // BlueBus owns the audio (the radio has the CDC selected) -> forward the
+        // skip to BT regardless of who owns the *display*. Handled before the
+        // reactivation branch below: otherwise, while CarPlay/an external source
+        // owns the screen (playerMode INACTIVE), the first CHANGE_TRACK matches
+        // that branch's `cdChangerFunction == PLAYING && playerMode == INACTIVE`
+        // clause and is consumed to redraw the BlueBus menu over CarPlay instead
+        // of skipping a track -- the "first tap does nothing, second tap works"
+        // bug, and it yanked the display back to BlueBus (BUGS.md B3).
+        if (pkt[IBUS_PKT_DB2] == 0x00) {
+            BTCommandPlaybackTrackNext(context->bt);
+        } else {
+            BTCommandPlaybackTrackPrevious(context->bt);
+        }
+    } else if (requestedCommand == IBUS_CDC_CMD_STOP_PLAYING) {
         // Stop Playing
         if (context->bt->playbackStatus == BT_AVRCP_STATUS_PLAYING) {
             BTCommandPause(context->bt);
@@ -3163,17 +3200,6 @@ void BMBTIBusCDChangerStatus(void *ctx, uint8_t *pkt)
         context->status.videoSource = BMBT_VIDEO_SOURCE_INTERNAL;
         BMBTTriggerWriteHeader(context);
         BMBTTriggerWriteMenu(context, BMBT_NO_FORCE);
-    } else if (
-        requestedCommand == IBUS_CDC_CMD_CHANGE_TRACK ||
-        requestedCommand == IBUS_CDC_CMD_CHANGE_TRACK_BLAUPUNKT
-    ) {
-        if (context->status.videoSource == BMBT_VIDEO_SOURCE_INTERNAL) {
-            if (pkt[IBUS_PKT_DB2] == 0x00) {
-                BTCommandPlaybackTrackNext(context->bt);
-            } else {
-                BTCommandPlaybackTrackPrevious(context->bt);
-            }
-        }
     } else if (requestedCommand == IBUS_CDC_CMD_RANDOM_MODE) {
         // Enable & Disable the UI based on the "Random" playback mode setting
         // This adds support for GTs that run without radio, like the R50/R52/R53
