@@ -6,7 +6,7 @@ description: Use to triage a BlueBus debug-UART capture (from "SET LOG IBUS ON")
 # Triage an I-Bus debug capture
 
 The firmware already logs the smoking guns for the frame-loss reliability cluster. This
-skill turns a raw `SET LOG IBUS ON` capture into a ranked diagnosis. See `BUGS.md` Tier A
+skill turns a raw `SET LOG IBUS ON` capture into a ranked diagnosis. See `docs/BUGS.md` Tier A
 for what each error implies.
 
 ## Input
@@ -18,7 +18,7 @@ first with `SET LOG IBUS ON`.
 
 Scan for these and report counts + first/last timestamps:
 
-| Marker | Meaning | BUGS.md |
+| Marker | Meaning | docs/BUGS.md |
 |--------|---------|---------|
 | `TX Buffer Overflow` | TX ring (24 slots) full → frame dropped | A2 |
 | `ERR_RTX` | retransmit abandoned after 3 tries | A3 |
@@ -45,9 +45,9 @@ grep -nE 'TX Buffer Overflow|ERR_RTX|ERR_COL|ERR_TMO|OERR' "$LOG" | sort | uniq 
 
 - **Summary line:** total of each marker.
 - **Timeline:** the worst burst (timestamp window + counts).
-- **Most likely root cause:** mapped to a BUGS.md ID with the evidence lines quoted.
+- **Most likely root cause:** mapped to a docs/BUGS.md ID with the evidence lines quoted.
 - **Next step:** e.g. "capture again with the wheel press timestamped" or "this confirms
-  A2 — the ring is overflowing; see IMPROVEMENTS.md for the larger fix."
+  A2 — the ring is overflowing; see docs/IMPROVEMENTS.md for the larger fix."
 
 Be specific and cite the captured lines. If none of the markers appear, say so — the loss
 may be upstream (head unit) or a non-frame-loss bug (e.g. the B3 cold-start mode gate).

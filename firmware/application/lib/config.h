@@ -25,9 +25,9 @@
  * Set to "" to build an upstream-identical version string.
  * CONFIG_FIRMWARE_VERSION_STRING_SIZE is the single source of truth for every
  * version-string buffer; keep all callers using it so the snprintf size and the
- * caller buffers never drift apart (see BUGS.md — that drift caused a real overflow).
+ * caller buffers never drift apart (see docs/BUGS.md — that drift caused a real overflow).
  */
-#define FIRMWARE_FORK_TAG "-bl1"
+#define FIRMWARE_FORK_TAG "-bl2"
 #define CONFIG_FIRMWARE_VERSION_STRING_SIZE 16
 /* EEPROM 0x08 - 0x0E: Reserved for Trap counters */
 #define CONFIG_TRAP_OSC 0x08

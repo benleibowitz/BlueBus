@@ -76,5 +76,5 @@ Re-run and power-cycle again.
 - "Is the device in bootloader mode?" = window missed, not a hardware fault. Retry.
 - Don't use system `pip`/`python3` for the tool — only the `.venv/`.
 - `.venv/` is untracked and not in `.gitignore`.
-- See `RELEASING.md` for the full release flow (version bump + migration) and `CLAUDE.md`
+- See `docs/RELEASING.md` for the full release flow (version bump + migration) and `CLAUDE.md`
   for the canonical flashing notes this skill is derived from.
