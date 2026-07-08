@@ -490,6 +490,61 @@ toggle still works.
 > **GT** frames — under the confirmed rule they were *real* toggles to CarPlay, not spurious
 > re-breaks. That table predates the labelled understanding; the CONFIRMED section is authoritative.
 
+### B6. [CONFIRMED-IN-CODE + REPRODUCED · 2026-07-08 · S2] Comfort-unlock POS_1 locks an already-unlocked car on E38 (unguarded central-lock toggle)
+
+**Symptom (user-reported, E38 / 2001 740i):** the "comfort unlock" feature is unreliable —
+sometimes it does nothing, and sometimes, **when the doors are already unlocked, it locks
+them** on an ignition cycle. Reproduced by the user: car off + doors unlocked → turn ignition
+on, then off → **doors locked**.
+
+**Root cause — CONFIRMED in code + REPRODUCED from capture** (`~/bluebus-capture-20260708-154909.log`,
+SET LOG IBUS+SYS). Comfort-unlock has two independent trigger paths in
+`HandlerIBusIgnitionStatus` (`handler/handler_ibus.c`), keyed on the `COMFORT UNLOCK` config:
+
+- **POS_0** (`handler_ibus.c:892-909`) fires on **ignition → OFF**, guarded by
+  `doorsLocked == 1`. On E38 the "unlock" is `IBusCommandGMDoorCenterLockButton` — a central-lock
+  **TOGGLE** (GM1/GM4 have no discrete unlock job; only GM5 has `0x42`/`0x43`). The guard makes it
+  safe: it only toggles when the doors are actually locked.
+- **POS_1** (`handler_ibus.c:924-943`) fires on the **KL15→KLR** transition (engine-off → key
+  position 1), and for E38 fires the **same TOGGLE with NO lock-state guard** (`:931`). So if the
+  car is already unlocked when the key lands on position 1, the toggle **locks it**. This is the bug.
+
+**Capture proof:** doors last reported unlocked (`7A 10`, `doorsLocked == 0`) throughout; ignition
+went `03` (KL15) → `01` (KLR); the adapter then transmitted the central-lock toggle
+`3F 06 00 0C 00 0B 01 3F [SELF]` (job byte `0x0B` = `ZKE3_GM1_JOB_CENTRAL_LOCK`, confirming the
+module is **GM1**); GM then reported `7A 20` = **locked**, "Central Locks locked". The auto-lock
+path (`HandlerIBusIKESpeedRPMUpdate:1068`) is speed-gated and did not fire (stationary). So the
+lock came solely from the unguarded POS_1 toggle.
+
+**"Sometimes does nothing" half:** same path — the single toggle frame is dropped (Tier A
+frame-loss) or the car is already in the target state.
+
+**Note on config vs. code:** the user *described* the feature as "unlock when ignition is switched
+off" (POS_0 semantics), but the unit is actually configured **POS_1**. POS_1 on E38 is inherently
+unsafe (unguarded toggle), so this is partly a misconfiguration.
+
+**Config workaround (no flash) — recommended, given to user 2026-07-08:**
+`SET COMFORT UNLOCK POS0` (CLI, persists to EEPROM; `ui/cli.c:814-817`). POS_0 already contains the
+`doorsLocked == 1` guard, fires on ignition-off (matching the user's described intent), and will
+**not** toggle an already-unlocked car. Verify in-driveway: unlock w/ fob → ign on→off → stays
+unlocked; lock w/ fob → ign on→off → unlocks.
+
+**Code fix direction (not yet applied):** mirror the POS_0 guard on the POS_1 path — add
+`&& context->gmState.doorsLocked == 1` to the `:929` condition (or restructure so the E38 toggle is
+only reached when locked). In the reproduced case `doorsLocked` was 0, so the guard would have
+suppressed the unwanted lock. **Do NOT** substitute the GM5 discrete-unlock job (`IBusCommandGMDoorUnlockHigh`,
+job `0x42`) on this car — it is a **GM1** module and `IBusCommandGMDoorUnlockHigh` (`lib/ibus.c:2060-2080`)
+sends the GM5 job unconditionally for E38, which is risky on GM1.
+
+**Residual (ties to Tier A):** even guarded, both paths trust the cached `doorsLocked` flag, which
+only updates on GM door-status frames (`handler_ibus.c:738-763`). A dropped GM frame → stale flag →
+stale-low (won't unlock, "does nothing") or stale-high (could still wrongly toggle→lock). Narrower,
+frame-loss-dependent — not the deterministic every-time lock of unguarded POS_1. Full elimination is
+the Tier A reliability work.
+
+**Code comments added 2026-07-08** at both paths (`handler_ibus.c` POS_0 guard note + POS_1 hazard
+note) cross-referencing this entry.
+
 ---
 
 ## Tier C — Recently "fixed" areas to re-verify (regression risk)

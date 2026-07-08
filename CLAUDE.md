@@ -72,6 +72,10 @@ Output hex: `firmware/application/dist/application/production/application.produc
   `picocom`/`minicom` are **not** installed here — only `screen`.
 - **Firmware can lag the tree:** check on-device `VERSION` before trusting `file:line`
   (a bench unit was 1.4.33 vs. tree 1.4.34). Flash to match before diagnosing/fix-testing.
+- **In-car capture:** `.venv/bin/python utility/car_capture.py` (115200 8N1) logs to
+  `~/bluebus-capture-*.log`, hides the DEBUG flood on-screen, exit **Ctrl-]**. Label events by
+  typing `mark <text>` — unknown text echoes timestamped into the log (device replies "Command
+  not found", expected). The logs contain binary; use **`grep -a`** to search them.
 
 ## Architecture orientation (for next/prev-type questions)
 
@@ -86,6 +90,15 @@ Track next/prev routing is **UI-mode dependent**, which explains several reporte
   gate killed media whenever CarPlay owned the screen).
 - The I-Bus TX/RX path silently drops frames under load (24-slot TX ring + 3-retry abandon
   + UART OERR) — `docs/BUGS.md` Tier A; this is the leading suspect for intermittent CDC dropouts.
+- Comfort-unlock has **two ignition paths** (`handler/handler_ibus.c`): **POS_0** fires on
+  ignition→OFF, `doorsLocked==1`-guarded (safe); **POS_1** fires on KL15→KLR (key to pos 1) and
+  on E38 is an **unguarded** central-lock TOGGLE → locks an already-unlocked car (`docs/BUGS.md`
+  B6). Config: `SET COMFORT UNLOCK POS0|POS1|OFF` (persists to EEPROM).
+- **GM variant matters and is not year-derivable** — don't assume (a 2001 740i turned out GM1,
+  not GM5). GM1/GM4 have **no discrete unlock job** (central-lock TOGGLE only, DIA job `0x0B`);
+  GM5 has explicit unlock (`0x42`/`0x43`, central-lock job `0x14`). Read it off the bus: the
+  toggle/lock frame's job byte, or a `GM: ZKE3_GM1`/`_GM5` log line. `IBusCommandGMDoorUnlockHigh`
+  sends the GM5 job unconditionally on E38 — unsafe on a GM1 module.
 
 ## Conventions
 

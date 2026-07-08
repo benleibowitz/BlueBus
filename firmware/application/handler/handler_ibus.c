@@ -889,6 +889,10 @@ void HandlerIBusIKEIgnitionStatus(void *ctx, uint8_t *pkt)
             }
             BTCommandDisconnect(context->bt);
             // Unlock the vehicle
+            // The `doorsLocked == 1` guard is what makes POS_0 safe on E38:
+            // the E38 "unlock" is a central-lock TOGGLE, so it must only fire
+            // when the doors are actually locked. The POS_1 path below lacks
+            // this guard — see docs/BUGS.md B6.
             if (
                 ConfigGetComfortUnlock() == CONFIG_SETTING_COMFORT_UNLOCK_POS_0 &&
                 context->gmState.doorsLocked == 1
@@ -926,6 +930,13 @@ void HandlerIBusIKEIgnitionStatus(void *ctx, uint8_t *pkt)
             ignitionStatus == IBUS_IGNITION_KLR
         ) {
             // Unlock the vehicle
+            // NOTE: unlike the POS_0 path above, this branch has NO
+            // `doorsLocked == 1` guard. On E38 the "unlock" is a central-lock
+            // TOGGLE (IBusCommandGMDoorCenterLockButton) because GM1/GM4 have no
+            // discrete unlock job — so if the car is already UNLOCKED when the
+            // key lands on position 1, this toggle LOCKS it. See docs/BUGS.md B6.
+            // Config workaround: use COMFORT UNLOCK POS0 (guarded, fires on
+            // ignition-off). A code fix would mirror the POS_0 guard here.
             if (ConfigGetComfortUnlock() == CONFIG_SETTING_COMFORT_UNLOCK_POS_1) {
                 if (context->ibus->vehicleType == IBUS_VEHICLE_TYPE_E38_E39_E52_E53) {
                     IBusCommandGMDoorCenterLockButton(context->ibus);
