@@ -112,6 +112,11 @@ off) can fill 24 slots. If the dropped frame is a CDC poll-response/announce, yo
 (instrument `usedSlots`). Options: enlarge buffer, coalesce/throttle low-priority UI
 frames, or make critical CDC frames priority + never-drop. Do under test.
 
+**Breadcrumb ADDED 2026-07-10** (`fix/a6-b6-frameloss-breadcrumbs`): every TX overflow now
+increments an EEPROM counter (`0xA7`, saturating) shown as `IBus TX Overflows` in `GET ERR`,
+cleared by `RESET IBUS` — so mid-drive frame loss is visible after the fact, laptop-free.
+The drop behavior itself is unchanged (real fix still needs the host-test harness).
+
 ---
 
 ### A3. [CONFIRMED-IN-CODE · S2] TX retransmit gives up silently after 3 tries
@@ -126,6 +131,12 @@ dropped entirely → A1. The retry cap is reasonable; the silent abandonment of 
 *critical* frame is the problem.
 
 **Confirm:** `ERR_RTX[3]` in the log immediately before a button failure.
+
+**Breadcrumb ADDED 2026-07-10** (`fix/a6-b6-frameloss-breadcrumbs`): the abandonment branch —
+which was previously **fully silent** (the last `ERR_RTX` log fires on the retry *before* the
+give-up) — now logs `IBus: ERR_ABD` and increments an EEPROM counter (`0xA8`, saturating)
+shown as `IBus TX Abandons` in `GET ERR`, cleared by `RESET IBUS`. The abandon behavior itself
+is unchanged.
 
 ---
 
@@ -160,7 +171,12 @@ poll cycle is missed. May be intentional, but worth confirming it's not an overs
 
 ---
 
-### A6. [CONFIRMED-IN-CODE · S2/S3] UART RX overflow (OERR) loses frames + buggy flag bookkeeping
+### A6. [CONFIRMED-IN-CODE · S2/S3 · FLAG FIX APPLIED 2026-07-10] UART RX overflow (OERR) loses frames + buggy flag bookkeeping
+
+> **Flag-bookkeeping half FIXED 2026-07-10** (`fix/a6-b6-frameloss-breadcrumbs`): `rxError ^=`
+> → `|=` for OERR/GERR and `uxsta ^= 0x2` → `&= ~0x2` (both sites) in `lib/uart.c`. The
+> *frame-loss-under-overflow* half (OERR dropping bytes at all) is inherent hardware behavior
+> mitigated only by the Tier A throughput work — still open.
 
 **Evidence:** `lib/uart.c:158-214` (RX ISR).
 - On hardware overflow (OERR), in-FIFO bytes are lost and the in-flight IBus frame is
@@ -529,10 +545,11 @@ unsafe (unguarded toggle), so this is partly a misconfiguration.
 **not** toggle an already-unlocked car. Verify in-driveway: unlock w/ fob → ign on→off → stays
 unlocked; lock w/ fob → ign on→off → unlocks.
 
-**Code fix direction (not yet applied):** mirror the POS_0 guard on the POS_1 path — add
-`&& context->gmState.doorsLocked == 1` to the `:929` condition (or restructure so the E38 toggle is
-only reached when locked). In the reproduced case `doorsLocked` was 0, so the guard would have
-suppressed the unwanted lock. **Do NOT** substitute the GM5 discrete-unlock job (`IBusCommandGMDoorUnlockHigh`,
+**Code fix APPLIED 2026-07-10** (`fix/a6-b6-frameloss-breadcrumbs`): the POS_1 path now carries
+the same `context->gmState.doorsLocked == 1` guard as POS_0 (`handler/handler_ibus.c`, POS_1
+branch; hazard comment updated). In the reproduced case `doorsLocked` was 0, so the guard would
+have suppressed the unwanted lock. Note the unit is configured POS_0 since 2026-07-08, so
+in-car verification of the POS_1 guard requires temporarily setting `SET COMFORT UNLOCK POS1`. **Do NOT** substitute the GM5 discrete-unlock job (`IBusCommandGMDoorUnlockHigh`,
 job `0x42`) on this car — it is a **GM1** module and `IBusCommandGMDoorUnlockHigh` (`lib/ibus.c:2060-2080`)
 sends the GM5 job unconditionally for E38, which is risky on GM1.
 
@@ -700,8 +717,9 @@ fixes were symptom-level and there are no regression tests yet (IMPROVEMENTS #3)
 
 1. **Confirm A1 on hardware** (one debug-UART capture decides which of A2/A3/A4/A6/A7 is
    the dominant frame-loss path). This is the highest-value single action.
-2. **A6 flag-toggling fix** (`^=` → `|=`) — trivial, and it un-blinds the diagnostics you
-   need for everything else in Tier A.
+2. **A6 flag-toggling fix — DONE 2026-07-10** (`^=` → `|=`, HW-bit clear; frame-loss half
+   still open). Same pass also added the **A2/A3 frame-loss breadcrumbs** (`IBus TX
+   Overflows` / `IBus TX Abandons` in `GET ERR`, `RESET IBUS`) and the **B6 POS_1 guard**.
 2b. **B7 visibility hardening — DONE 2026-07-09** (avrcpId log, `Command_ACK` parsing,
    `Music_Control` DB index un-hardcoded, EEPROM breadcrumbs via `GET ERR` / `RESET BT`).
    Remaining: flash + in-car verification, then the deferred AVRCP recovery half (see B7).

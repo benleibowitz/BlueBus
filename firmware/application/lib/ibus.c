@@ -1202,6 +1202,11 @@ void IBusProcess(IBus_t *ibus)
             LogRaw("IBus: ERR_RTX[%d]\r\n", ibus->txRetries);
             ibus->txBufferReadIdx = ibus->txBufferReadbackIdx;
         } else {
+            // The frame is abandoned after IBUS_TX_MAX_RETRIES — leave a
+            // persistent breadcrumb so the loss shows up in GET ERR later
+            // (BUGS.md A3)
+            LogRaw("IBus: ERR_ABD\r\n");
+            ConfigSetInfoCounterIncrement(CONFIG_INFO_IBUS_TX_ABANDON_COUNTER);
             ibus->txBufferReadbackIdx = ibus->txBufferReadIdx;
             ibus->txRetries = 0;
         }
@@ -1248,6 +1253,9 @@ static void IBusSendCommandInternal(
     if (usedSlots >= IBUS_TX_BUFFER_SIZE - 1) {
         long long unsigned int ts = (long long unsigned int) TimerGetMillis();
         LogRaw("[%llu] ERROR: IBus: TX Buffer Overflow.\r\n", ts);
+        // Persistent breadcrumb: the dropped frame shows up in GET ERR later
+        // (BUGS.md A2)
+        ConfigSetInfoCounterIncrement(CONFIG_INFO_IBUS_TX_OVERFLOW_COUNTER);
         return;
     }
     uint8_t idx, msgSize;

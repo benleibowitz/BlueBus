@@ -170,17 +170,17 @@ static uint8_t UARTRXInterruptHandler(uint8_t moduleIndex)
         if ((uart->registers->uxsta & 0xC) == 0) {
             // Clear the buffer overflow error, if it exists
             if (UTILS_CHECK_BIT(uart->registers->uxsta, 1) != 0) {
-                uart->rxError ^= UART_ERR_OERR;
-                uart->registers->uxsta ^= 0x2;
+                uart->rxError |= UART_ERR_OERR;
+                uart->registers->uxsta &= ~0x2;
             }
             CharQueueAdd(&uart->rxQueue, uart->registers->uxrxreg);
         } else {
             // Set a "General" Error
-            uart->rxError ^= UART_ERR_GERR;
+            uart->rxError |= UART_ERR_GERR;
             // Clear the buffer overflow error, if it is set
             if (UTILS_CHECK_BIT(uart->registers->uxsta, 1) != 0) {
                 uart->rxError |= UART_ERR_OERR;
-                uart->registers->uxsta ^= 0x2;
+                uart->registers->uxsta &= ~0x2;
             }
             if (UTILS_CHECK_BIT(uart->registers->uxsta, 2) != 0) {
                 uart->rxError |= UART_ERR_FERR;

@@ -683,6 +683,14 @@ void CLIProcess()
                             ConfigGetInfoByte(CONFIG_INFO_BT_MAX_LINK_DB)
                         );
                     }
+                    CLIWrite(
+                        "IBus TX Overflows: %u\r\n",
+                        ConfigGetInfoByte(CONFIG_INFO_IBUS_TX_OVERFLOW_COUNTER)
+                    );
+                    CLIWrite(
+                        "IBus TX Abandons: %u\r\n",
+                        ConfigGetInfoByte(CONFIG_INFO_IBUS_TX_ABANDON_COUNTER)
+                    );
                 } else if (UtilsStricmp(msgBuf[1], "UI") == 0) {
                     uint8_t uiMode = ConfigGetUIMode();
                     if (uiMode == CONFIG_UI_CD53) {
@@ -767,6 +775,9 @@ void CLIProcess()
                     ConfigSetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_CMD, 0);
                     ConfigSetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_STATUS, 0);
                     ConfigSetInfoByte(CONFIG_INFO_BT_MAX_LINK_DB, 0);
+                } else if (UtilsStricmp(msgBuf[1], "IBUS") == 0) {
+                    ConfigSetInfoByte(CONFIG_INFO_IBUS_TX_OVERFLOW_COUNTER, 0);
+                    ConfigSetInfoByte(CONFIG_INFO_IBUS_TX_ABANDON_COUNTER, 0);
                 } else {
                     cmdSuccess = 0;
                 }
