@@ -76,3 +76,9 @@ python3 utility/console_firmware_tool.py --start
 5. Application boots (`PROTOCOL_CMD_START_APP_REQUEST`)
 
 If the tool times out with "Is the device in bootloader mode?", the device was not in bootloader mode when the connection was made — power-cycle and retry.
+
+## 6. Update the Changelog
+
+Add an entry to `docs/CHANGELOG.md` under the version + `FIRMWARE_FORK_TAG` you just flashed
+(fork builds bump `FIRMWARE_FORK_TAG` in `lib/config.h` even without an upstream version bump —
+see `CLAUDE.md`). This is the only record of what a given `VERSION` string actually contains.

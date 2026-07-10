@@ -8,6 +8,8 @@ I-Bus transceiver: Melexis TH3122. The unit emulates a **CD changer (CDC, 0x18)*
 ## Start here (don't re-derive these)
 
 - **`docs/RELEASING.md`** — version bump, build, and flashing procedure.
+- **`docs/CHANGELOG.md`** — what each flashed `VERSION` string (e.g. `1.4.35-bl4`) actually
+  contains. Add an entry here whenever `FIRMWARE_FORK_TAG` is bumped.
 - **`docs/BUGS.md`** — living bug inventory (confidence-tagged, with `file:line` evidence). The
   triage order and the "frame-loss" reliability cluster (Tier A) live here.
 - **`docs/IMPROVEMENTS.md`** — leverage-ranked backlog of larger initiatives (watchdog, host
