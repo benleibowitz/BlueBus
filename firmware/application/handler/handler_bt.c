@@ -469,6 +469,16 @@ void HandlerBTDeviceLinkConnected(void *ctx, uint8_t *data)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
 
+    if (context->bt->type == BT_BTM_TYPE_BM83) {
+        // Breadcrumb: record the highest linked database a device has
+        // occupied, so a database 1 placement is visible via GET ERR
+        // even when the fixed Music_Control absorbs it (BUGS.md B7 / H2)
+        uint8_t linkDb = context->bt->activeDevice.deviceId & 0xF;
+        if (linkDb > ConfigGetInfoByte(CONFIG_INFO_BT_MAX_LINK_DB)) {
+            ConfigSetInfoByte(CONFIG_INFO_BT_MAX_LINK_DB, linkDb);
+        }
+    }
+
     if (context->ibus->ignitionStatus > IBUS_IGNITION_OFF) {
 
         uint8_t linkType = *data;

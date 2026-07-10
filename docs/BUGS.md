@@ -645,6 +645,11 @@ verified in car):**
   migration needed). Surfaced in **`GET ERR`** (BM83 units only) and zeroed with the new
   **`RESET BT`** CLI command (`ui/cli.c`). → Next occurrence is diagnosable after the fact:
   plug in at home, `GET ERR`, read the verdict.
+- **Max-link-DB breadcrumb** (`0xA6`, added 2026-07-09): `HandlerBTDeviceLinkConnected`
+  records the highest linked database a device has ever occupied. This makes a *silent
+  success* visible: if H2's DB-1 placement recurs, the fixed `Music_Control` absorbs it and
+  the buttons keep working — but `GET ERR` → `BM83 Max Link DB: 1` proves the condition
+  really occurs in this car and the fix earned its keep. `0` forever ≈ H2 never re-fired.
 
 **Still open (deliberately deferred until a real capture confirms the mechanism):**
 

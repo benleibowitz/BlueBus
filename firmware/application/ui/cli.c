@@ -678,6 +678,10 @@ void CLIProcess()
                             ConfigGetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_CMD),
                             ConfigGetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_STATUS)
                         );
+                        CLIWrite(
+                            "BM83 Max Link DB: %u\r\n",
+                            ConfigGetInfoByte(CONFIG_INFO_BT_MAX_LINK_DB)
+                        );
                     }
                 } else if (UtilsStricmp(msgBuf[1], "UI") == 0) {
                     uint8_t uiMode = ConfigGetUIMode();
@@ -762,6 +766,7 @@ void CLIProcess()
                     ConfigSetInfoByte(CONFIG_INFO_BT_CMD_NAK_COUNTER, 0);
                     ConfigSetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_CMD, 0);
                     ConfigSetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_STATUS, 0);
+                    ConfigSetInfoByte(CONFIG_INFO_BT_MAX_LINK_DB, 0);
                 } else {
                     cmdSuccess = 0;
                 }
