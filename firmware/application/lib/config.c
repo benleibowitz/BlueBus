@@ -306,6 +306,25 @@ uint8_t ConfigGetIKEType()
 }
 
 /**
+ * ConfigGetInfoByte()
+ *     Description:
+ *         Get a byte from the informational / counter value range
+ *     Params:
+ *         uint8_t address - The address to read from
+ *     Returns:
+ *         uint8_t - The value (erased EEPROM reads as 0x00)
+ */
+uint8_t ConfigGetInfoByte(uint8_t address)
+{
+    if (address < CONFIG_VALUE_START_ADDRESS ||
+        address > CONFIG_VALUE_END_ADDRESS
+    ) {
+        return 0;
+    }
+    return ConfigGetByte(address);
+}
+
+/**
  * ConfigGetLightingFeaturesActive()
  *     Description:
  *         Check if blinker or parkling lighting features are active and
@@ -785,6 +804,45 @@ void ConfigSetFirmwareVersion(
 void ConfigSetIKEType(uint8_t ikeType)
 {
     ConfigSetByteUpperNibble(CONFIG_VEHICLE_TYPE_ADDRESS, ikeType);
+}
+
+/**
+ * ConfigSetInfoByte()
+ *     Description:
+ *         Set a byte in the informational / counter value range
+ *     Params:
+ *         uint8_t address - The address to write to
+ *         uint8_t value - The value to set
+ *     Returns:
+ *         void
+ */
+void ConfigSetInfoByte(uint8_t address, uint8_t value)
+{
+    if (address < CONFIG_VALUE_START_ADDRESS ||
+        address > CONFIG_VALUE_END_ADDRESS
+    ) {
+        return;
+    }
+    ConfigSetByte(address, value);
+}
+
+/**
+ * ConfigSetInfoCounterIncrement()
+ *     Description:
+ *         Increment a diagnostic counter in the informational value range.
+ *         Saturates at 0xFE so a full counter cannot wrap or read as
+ *         erased EEPROM (0xFF)
+ *     Params:
+ *         uint8_t address - The address of the counter
+ *     Returns:
+ *         void
+ */
+void ConfigSetInfoCounterIncrement(uint8_t address)
+{
+    uint8_t count = ConfigGetInfoByte(address);
+    if (count < 0xFE) {
+        ConfigSetInfoByte(address, count + 1);
+    }
 }
 
 /***

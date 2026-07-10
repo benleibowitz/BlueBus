@@ -305,7 +305,17 @@ void BM83CommandMicGainUp(BT_t *bt)
  */
 void BM83CommandMusicControl(BT_t *bt, uint8_t action)
 {
-    uint8_t command[] = {BM83_CMD_MUSIC_CONTROL, 0x00, action};
+    if (bt->activeDevice.avrcpId == 0) {
+        // Log and count, but still send: avrcpId only mirrors BTM status
+        // events, so a missed event must not gate media transport (BUGS.md B7)
+        LogWarning("BT: Music Control %02X - AVRCP link unopened", action);
+        EventTriggerCallback(BT_EVENT_MUSIC_CTRL_NO_AVRCP, &action);
+    }
+    uint8_t command[] = {
+        BM83_CMD_MUSIC_CONTROL,
+        bt->activeDevice.deviceId & 0xF, // Linked Database, the lower nibble
+        action
+    };
     BM83SendCommand(bt, command, sizeof(command));
 }
 
@@ -1626,6 +1636,17 @@ void BM83Process(BT_t *bt)
             if (event != BM83_EVT_COMMAND_ACK) {
                 uint8_t ack[] = {BM83_CMD_EVENT_ACK, event};
                 BM83SendCommand(bt, ack, sizeof(ack));
+            } else if (
+                dataLength >= 2 &&
+                eventData[BM83_FRAME_DB1] != BM83_DATA_ACK_STATUS_OK
+            ) {
+                // DB0 = the command being ACK'd, DB1 = its status (BUGS.md B7)
+                LogWarning(
+                    "BT: Command %02X NAK: %02X",
+                    eventData[BM83_FRAME_DB0],
+                    eventData[BM83_FRAME_DB1]
+                );
+                EventTriggerCallback(BT_EVENT_CMD_NAK, eventData);
             }
             if (event == BM83_EVT_AVC_SPECIFIC_RSP) {
                 BM83ProcessEventAVCSpecificRsp(bt, eventData, dataLength);
