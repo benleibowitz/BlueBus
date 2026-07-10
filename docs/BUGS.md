@@ -628,9 +628,10 @@ H1 (AVRCP fully down) is now disfavored — it would have left the title blank.
    without re-pairing → module-side wedge, and "reset the BM83 on ignition-off" is the right
    fix. If not → phone-side pairing record.
 
-**Fix APPLIED 2026-07-09; FLASHED + BENCH-VERIFIED 2026-07-10 as `1.4.35-bl3`** (`VERSION`
-reports the new tag; `GET ERR` shows all three breadcrumb lines at 0; `RESET BT` accepted.
-Still pending: in-car regression check that transport buttons work with the phone connected):
+**Fix APPLIED 2026-07-09; FLASHED + BENCH-VERIFIED 2026-07-10 as `1.4.35-bl3`; IN-CAR
+regression check PASSED 2026-07-10** (`VERSION` reports the new tag; `GET ERR` shows all
+three breadcrumb lines at 0; `RESET BT` accepted; transport buttons work normally with the
+phone connected):
 
 - `BM83CommandMusicControl` now targets `deviceId & 0xF` instead of hardcoded `0x00`
   (kills H2 outright; matches every sibling command), and logs + counts when
@@ -652,7 +653,15 @@ Still pending: in-car regression check that transport buttons work with the phon
   the buttons keep working — but `GET ERR` → `BM83 Max Link DB: 1` proves the condition
   really occurs in this car and the fix earned its keep. `0` forever ≈ H2 never re-fired.
 
-**Still open (deliberately deferred until a real capture confirms the mechanism):**
+**Anecdotal side observation (2026-07-10, unverified):** since the incident's clear-pairings
++ re-pair, the user reports much less A2DP patchiness — previously audio skipped depending on
+phone position in the car, with only one clear spot. The flashed code changes have no
+plausible RF-level mechanism, but the *incident remedy* does: Clear Pairings on BM83 is a
+factory restore (the module's first full reset in a long time, since it otherwise never
+reboots — see above), and the PDL wipe removed any ghost/second link the module may have been
+juggling. A zombie ACL sharing bandwidth with the A2DP stream would degrade audio exactly
+this way — and would also be consistent with H2's database-1 placement. Watch whether the
+patchiness returns; if it does, check `BM83 Max Link DB` in `GET ERR` before doing anything.
 
 - Recovery: if `a2dpId != 0 && avrcpId == 0` persists >N seconds, re-drive the connection
   (implement the empty `HandlerTimerBTBM83AVRCPPlaybackState` stub, cf. D2); and/or reset the
