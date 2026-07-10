@@ -628,8 +628,9 @@ H1 (AVRCP fully down) is now disfavored — it would have left the title blank.
    without re-pairing → module-side wedge, and "reset the BM83 on ignition-off" is the right
    fix. If not → phone-side pairing record.
 
-**Fix APPLIED 2026-07-09 (hardening + EEPROM breadcrumbs; builds clean, not yet flashed /
-verified in car):**
+**Fix APPLIED 2026-07-09; FLASHED + BENCH-VERIFIED 2026-07-10 as `1.4.35-bl3`** (`VERSION`
+reports the new tag; `GET ERR` shows all three breadcrumb lines at 0; `RESET BT` accepted.
+Still pending: in-car regression check that transport buttons work with the phone connected):
 
 - `BM83CommandMusicControl` now targets `deviceId & 0xF` instead of hardcoded `0x00`
   (kills H2 outright; matches every sibling command), and logs + counts when
