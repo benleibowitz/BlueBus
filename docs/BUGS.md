@@ -547,6 +547,113 @@ note) cross-referencing this entry.
 
 ---
 
+### B7. [HYPOTHESIS (mechanism) + CONFIRMED-IN-CODE (blind spots) · 2026-07-09 · S2] All media transport dead after car start; survives ignition cycles; only clear-pairings + re-pair fixes it
+
+**Symptom (user-reported, 2026-07-09):** on starting the car, play/pause and prev/next were
+dead **everywhere** — both the CarPlay and BlueBus displays, every press including the first.
+Cycling sources (FM → tape → BlueBus), turning the car off and on, and killing/restarting
+Apple Music all did nothing. The only cure: clear the iPhone pairing on BlueBus, forget the
+Bluetooth device on the iPhone, re-pair.
+
+**Where the failure lives — the BT/AVRCP hop, not the I-Bus.** The I-Bus/UI routing paths are
+UI-mode- and source-dependent (see A1, B3) and would not produce an identical dead-everywhere
+failure; and re-pairing (which touches nothing on the I-Bus side) fixed it. The presses were
+reaching the adapter and dying between the BM83 and the phone. (Unit is HW rev 2 = **BM83**;
+`bt.type = UtilsGetBoardVersion()`, `lib/bt.c:34`, `BT_BTM_TYPE_BM83 = BOARD_VERSION_TWO`,
+`lib/bt/bt_common.h:19`.)
+
+**Why ignition cycles couldn't fix it:** BlueBus + BM83 run on constant battery power.
+Ignition-off only sets not-connectable and disconnects (`handler/handler_ibus.c:880-890`);
+the BM83 is powered on once at PIC boot (`handler/handler_bt.c:834`, `BT_EVENT_BOOT`) and is
+**never reset or power-cycled in normal operation**. A wedged module state — or a corrupt
+pairing record on the phone — rides through every ignition cycle.
+
+**Why re-pairing "fixed" it (three remedies bundled):** on BM83, the Clear Pairings menu
+action is `BM83CommandRestore` — MMI factory-restore erasing the module PDL/EEPROM config
+(`ui/bmbt.c:3522-3531`, `lib/bt/bt_bm83.c:594-602`). So the fix simultaneously (1) reset the
+module state, (2) wiped its pairing list, (3) forced a fresh key exchange with the phone. Any
+one could have been the actual cure — which is why the mechanism is still HYPOTHESIS.
+
+**Firmware blind spots — CONFIRMED-IN-CODE.** On the BM83, media transport is fire-and-forget
+with no detection and no recovery path for a broken AVRCP channel:
+
+1. `BM83CommandMusicControl` sends `Music_Control` with the link database index **hardcoded to
+   `0x00`** and never checks AVRCP state (`lib/bt/bt_bm83.c:306-310`). Every other BM83 command
+   uses the tracked `bt->activeDevice.deviceId & 0xF`. The BC127 path, by contrast, guards on
+   `avrcpId != 0` and logs `BT: Unable to ... - AVRCP link unopened` (`lib/bt/bt_bc127.c:126-133`).
+   The BM83 path has neither the guard nor the log.
+2. The BM83's `Command_ACK` events are received but the status byte is **never inspected**
+   (`lib/bt/bt_bm83.c:1626-1629`) — a module NAK on a music command is invisible.
+3. Reconnect (link-back) requests only the A2DP/HFP profiles (`lib/bt.c:194-198`,
+   `BM83_DATA_LINK_BACK_PROFILES_*`). If AVRCP doesn't come up alongside, nothing ever opens
+   it — and the intended watchdog `HandlerTimerBTBM83AVRCPPlaybackState` is an **empty stub**
+   (`handler/handler_bt.c:1109-1114`: `if (avrcpId != 0) { }`).
+
+**Two candidate mechanisms (identical symptom either way):**
+
+- **H1 (most likely): half-connection — A2DP up, AVRCP down.** Either the iPhone's pairing
+  record went stale (classic iOS failure mode, cured only by forget + re-pair) or the BM83's
+  AVRCP task wedged. Firmware can neither see it (blind spots 1-2) nor heal it (blind spot 3).
+- **H2: multipoint database mismatch.** The BM83 reports which link database (0/1) a device
+  occupies (`deviceId = data[BM83_FRAME_DB1]`, `lib/bt/bt_bm83.c:901,910`). If the phone's link
+  landed in database 1, the hardcoded-`0x00` `Music_Control` targets an empty slot indefinitely
+  while audio on DB 1 plays fine.
+
+**Discriminating question — ANSWERED (user, 2026-07-09):** music **was still playing** while
+the buttons were dead, and steering-wheel volume up/down worked. So: A2DP alive → **control
+channel dead while audio lived (H1/H2 confirmed; "whole connection down" ruled out)**. The
+volume detail also exonerates the input side: MFL volume goes MFL→RAD directly on the I-Bus
+(never through BlueBus), so the wheel and bus were healthy — only the CDC-routed media
+commands died, at the BT hop.
+
+**Secondary discriminator — ANSWERED (user, 2026-07-09): H2 is now the leading mechanism.**
+The display showed the **correct title** during the failure (no track change was observed —
+long song — so "title updates on skip" is untested). This is strong evidence, because stale
+RAM is ruled out: metadata is cleared on every ignition-on (`handler/handler_ibus.c:976-978`)
+and on disconnect (`handler/handler_bt.c:421`), so the correct title was fetched **fresh that
+session over AVRCP** (`BM83CommandAVRCPGetElementAttributesAll`). That command addresses the
+**tracked** link database (`deviceId & 0xF`, `lib/bt/bt_bm83.c:73`) — while `Music_Control`
+is the one command hardcoding DB `0x00` (`lib/bt/bt_bm83.c:308`). So AVRCP was up and serving
+metadata on the phone's actual database; only the command aimed at the hardcoded database was
+dead. Everything fits H2: the phone's link landed on **database 1** (`deviceId` set from the
+A2DP/HFP conn events, `bt_bm83.c:901,910`), metadata → DB 1 worked, `Music_Control` → DB 0
+no-op'd, and the PDL wipe + re-pair "fixed" it by landing the fresh pairing back on DB 0.
+H1 (AVRCP fully down) is now disfavored — it would have left the title blank.
+
+**Confirm (next occurrence — capture BEFORE re-pairing):**
+
+1. `SET LOG BT ON`, press next a few times. The BM83 RX debug shows whether `BT: ARVCP Open`
+   ever appeared this session, and how `Music_Control` is acknowledged.
+2. Then power-cycle **only BlueBus** (fuse pull / unplug). If a module reboot alone fixes it
+   without re-pairing → module-side wedge, and "reset the BM83 on ignition-off" is the right
+   fix. If not → phone-side pairing record.
+
+**Fix APPLIED 2026-07-09 (hardening + EEPROM breadcrumbs; builds clean, not yet flashed /
+verified in car):**
+
+- `BM83CommandMusicControl` now targets `deviceId & 0xF` instead of hardcoded `0x00`
+  (kills H2 outright; matches every sibling command), and logs + counts when
+  `avrcpId == 0` — it still **sends** (unlike BC127's hard gate) so a missed BTM status
+  event can't itself kill media transport (`lib/bt/bt_bm83.c`, `BM83CommandMusicControl`).
+- `Command_ACK` status is now parsed; NAKs are logged (`BT: Command %02X NAK: %02X`) and
+  raise `BT_EVENT_CMD_NAK` (`lib/bt/bt_bm83.c`, BM83Process ACK branch).
+- **EEPROM breadcrumbs** at `0xA2-0xA5` (`lib/config.h`, "BT diagnostic breadcrumbs"):
+  music-cmd-without-AVRCP counter, NAK counter (both saturate at 0xFE), last NAK cmd +
+  status. Persisted by `HandlerBTBM83CommandNAK` / `HandlerBTBM83MusicControlNoAVRCP`
+  (`handler/handler_bt.c`), read via new `ConfigGetInfoByte` /
+  `ConfigSetInfoCounterIncrement` (`lib/config.c`; erased-EEPROM `0xFF` reads as 0, so no
+  migration needed). Surfaced in **`GET ERR`** (BM83 units only) and zeroed with the new
+  **`RESET BT`** CLI command (`ui/cli.c`). → Next occurrence is diagnosable after the fact:
+  plug in at home, `GET ERR`, read the verdict.
+
+**Still open (deliberately deferred until a real capture confirms the mechanism):**
+
+- Recovery: if `a2dpId != 0 && avrcpId == 0` persists >N seconds, re-drive the connection
+  (implement the empty `HandlerTimerBTBM83AVRCPPlaybackState` stub, cf. D2); and/or reset the
+  BM83 across long ignition-off periods so stale module state can't persist for days.
+
+---
+
 ## Tier C — Recently "fixed" areas to re-verify (regression risk)
 
 These were addressed in 1.4.33 / recent commits; flagged for a confirming pass since the
@@ -580,6 +687,9 @@ fixes were symptom-level and there are no regression tests yet (IMPROVEMENTS #3)
    the dominant frame-loss path). This is the highest-value single action.
 2. **A6 flag-toggling fix** (`^=` → `|=`) — trivial, and it un-blinds the diagnostics you
    need for everything else in Tier A.
+2b. **B7 visibility hardening — DONE 2026-07-09** (avrcpId log, `Command_ACK` parsing,
+   `Music_Control` DB index un-hardcoded, EEPROM breadcrumbs via `GET ERR` / `RESET BT`).
+   Remaining: flash + in-car verification, then the deferred AVRCP recovery half (see B7).
 3. **A2/A3 + A7** under host unit tests of the ring buffer / queue (pairs with
    IMPROVEMENTS #3) so the fix is provable and doesn't regress.
 4. **A4** ring-buffer priority race — review + test.
