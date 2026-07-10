@@ -27,7 +27,7 @@
  * version-string buffer; keep all callers using it so the snprintf size and the
  * caller buffers never drift apart (see docs/BUGS.md — that drift caused a real overflow).
  */
-#define FIRMWARE_FORK_TAG "-bl2"
+#define FIRMWARE_FORK_TAG "-bl3"
 #define CONFIG_FIRMWARE_VERSION_STRING_SIZE 16
 /* EEPROM 0x08 - 0x0E: Reserved for Trap counters */
 #define CONFIG_TRAP_OSC 0x08
@@ -91,6 +91,12 @@
 /* Values 0xA0 - 0xB0: Informational & Counters */
 #define CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_MSB_ADDRESS 0xA0
 #define CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_LSB_ADDRESS 0xA1
+/* BT diagnostic breadcrumbs (BUGS.md B7) */
+#define CONFIG_INFO_BT_MUSIC_NO_AVRCP_COUNTER_ADDRESS 0xA2
+#define CONFIG_INFO_BT_CMD_NAK_COUNTER_ADDRESS 0xA3
+#define CONFIG_INFO_BT_CMD_NAK_LAST_CMD_ADDRESS 0xA4
+#define CONFIG_INFO_BT_CMD_NAK_LAST_STATUS_ADDRESS 0xA5
+#define CONFIG_INFO_BT_MAX_LINK_DB_ADDRESS 0xA6
 
 /* EEPROM 0x100 - 0x237: Bluetooth Paired Devices Storage */
 #define CONFIG_BT_DEVICE_EEPROM_BASE 0x100
@@ -219,6 +225,11 @@
 /* Values 0xA0 - 0xB0: Informational & Counters */
 #define CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_MSB CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_MSB_ADDRESS
 #define CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_LSB CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_LSB_ADDRESS
+#define CONFIG_INFO_BT_MUSIC_NO_AVRCP_COUNTER CONFIG_INFO_BT_MUSIC_NO_AVRCP_COUNTER_ADDRESS
+#define CONFIG_INFO_BT_CMD_NAK_COUNTER CONFIG_INFO_BT_CMD_NAK_COUNTER_ADDRESS
+#define CONFIG_INFO_BT_CMD_NAK_LAST_CMD CONFIG_INFO_BT_CMD_NAK_LAST_CMD_ADDRESS
+#define CONFIG_INFO_BT_CMD_NAK_LAST_STATUS CONFIG_INFO_BT_CMD_NAK_LAST_STATUS_ADDRESS
+#define CONFIG_INFO_BT_MAX_LINK_DB CONFIG_INFO_BT_MAX_LINK_DB_ADDRESS
 /* Settings Boundary Helpers */
 #define CONFIG_SETTING_START_ADDRESS CONFIG_UI_MODE_ADDRESS
 #define CONFIG_SETTING_END_ADDRESS 0x70
@@ -240,6 +251,7 @@ uint8_t ConfigGetFirmwareVersionMinor();
 uint8_t ConfigGetFirmwareVersionPatch();
 void ConfigGetFirmwareVersionString(char *);
 uint8_t ConfigGetIKEType();
+uint8_t ConfigGetInfoByte(uint8_t);
 uint8_t ConfigGetLightingFeaturesActive();
 uint8_t ConfigGetLMVariant();
 uint8_t ConfigGetLog(uint8_t);
@@ -269,6 +281,8 @@ void ConfigSetComfortUnlock(uint8_t);
 void ConfigSetDistUnit(uint8_t);
 void ConfigSetFirmwareVersion(uint8_t, uint8_t, uint8_t);
 void ConfigSetIKEType(uint8_t);
+void ConfigSetInfoByte(uint8_t, uint8_t);
+void ConfigSetInfoCounterIncrement(uint8_t);
 void ConfigSetLMVariant(uint8_t);
 void ConfigSetLog(uint8_t, uint8_t);
 void ConfigSetSetting(uint8_t, uint8_t);

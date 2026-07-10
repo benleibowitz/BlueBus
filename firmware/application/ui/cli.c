@@ -667,6 +667,22 @@ void CLIProcess()
                     }
                     CLIWrite("Last Unexpected Reset Reason: %s\r\n", porReasonStr);
                     CLIWrite("BC127 Boot Failures: %u\r\n", ConfigGetBC127BootFailures());
+                    if (cli.bt->type == BT_BTM_TYPE_BM83) {
+                        CLIWrite(
+                            "BM83 Music Cmd w/o AVRCP: %u\r\n",
+                            ConfigGetInfoByte(CONFIG_INFO_BT_MUSIC_NO_AVRCP_COUNTER)
+                        );
+                        CLIWrite(
+                            "BM83 Command NAKs: %u (Last: %02X -> %02X)\r\n",
+                            ConfigGetInfoByte(CONFIG_INFO_BT_CMD_NAK_COUNTER),
+                            ConfigGetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_CMD),
+                            ConfigGetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_STATUS)
+                        );
+                        CLIWrite(
+                            "BM83 Max Link DB: %u\r\n",
+                            ConfigGetInfoByte(CONFIG_INFO_BT_MAX_LINK_DB)
+                        );
+                    }
                 } else if (UtilsStricmp(msgBuf[1], "UI") == 0) {
                     uint8_t uiMode = ConfigGetUIMode();
                     if (uiMode == CONFIG_UI_CD53) {
@@ -745,6 +761,12 @@ void CLIProcess()
                     ConfigSetTrapCount(CONFIG_TRAP_MATH, 0);
                     ConfigSetTrapCount(CONFIG_TRAP_NVM, 0);
                     ConfigSetTrapCount(CONFIG_TRAP_GEN, 0);
+                } else if (UtilsStricmp(msgBuf[1], "BT") == 0) {
+                    ConfigSetInfoByte(CONFIG_INFO_BT_MUSIC_NO_AVRCP_COUNTER, 0);
+                    ConfigSetInfoByte(CONFIG_INFO_BT_CMD_NAK_COUNTER, 0);
+                    ConfigSetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_CMD, 0);
+                    ConfigSetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_STATUS, 0);
+                    ConfigSetInfoByte(CONFIG_INFO_BT_MAX_LINK_DB, 0);
                 } else {
                     cmdSuccess = 0;
                 }

@@ -126,6 +126,16 @@ void HandlerBTInit(HandlerContext_t *context)
             context
         );
         EventRegisterCallback(
+            BT_EVENT_CMD_NAK,
+            &HandlerBTBM83CommandNAK,
+            context
+        );
+        EventRegisterCallback(
+            BT_EVENT_MUSIC_CTRL_NO_AVRCP,
+            &HandlerBTBM83MusicControlNoAVRCP,
+            context
+        );
+        EventRegisterCallback(
             BT_EVENT_BOOT,
             &HandlerBTBM83Boot,
             context
@@ -459,6 +469,16 @@ void HandlerBTDeviceLinkConnected(void *ctx, uint8_t *data)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
 
+    if (context->bt->type == BT_BTM_TYPE_BM83) {
+        // Breadcrumb: record the highest linked database a device has
+        // occupied, so a database 1 placement is visible via GET ERR
+        // even when the fixed Music_Control absorbs it (BUGS.md B7 / H2)
+        uint8_t linkDb = context->bt->activeDevice.deviceId & 0xF;
+        if (linkDb > ConfigGetInfoByte(CONFIG_INFO_BT_MAX_LINK_DB)) {
+            ConfigSetInfoByte(CONFIG_INFO_BT_MAX_LINK_DB, linkDb);
+        }
+    }
+
     if (context->ibus->ignitionStatus > IBUS_IGNITION_OFF) {
 
         uint8_t linkType = *data;
@@ -787,6 +807,46 @@ void HandlerBTBM83AVRCPUpdates(void *ctx, uint8_t *data)
             TimerResetScheduledTask(context->avrcpRegisterStatusNotifierTimerId);
         }
     }
+}
+
+/**
+ * HandlerBTBM83CommandNAK()
+ *     Description:
+ *         Persist a breadcrumb when the BM83 NAKs a command so the failure
+ *         is diagnosable after the fact via `GET ERR` (BUGS.md B7)
+ *     Params:
+ *         void *ctx - The context provided at registration
+ *         uint8_t *data - The NAK'd command ID and its status
+ *     Returns:
+ *         void
+ */
+void HandlerBTBM83CommandNAK(void *ctx, uint8_t *data)
+{
+    ConfigSetInfoCounterIncrement(CONFIG_INFO_BT_CMD_NAK_COUNTER);
+    // Skip the EEPROM writes when the breadcrumb is unchanged
+    if (ConfigGetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_CMD) != data[0] ||
+        ConfigGetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_STATUS) != data[1]
+    ) {
+        ConfigSetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_CMD, data[0]);
+        ConfigSetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_STATUS, data[1]);
+    }
+}
+
+/**
+ * HandlerBTBM83MusicControlNoAVRCP()
+ *     Description:
+ *         Persist a breadcrumb when a music control command is issued
+ *         without an open AVRCP link, so a "buttons dead but audio fine"
+ *         episode is diagnosable after the fact via `GET ERR` (BUGS.md B7)
+ *     Params:
+ *         void *ctx - The context provided at registration
+ *         uint8_t *data - The music control action
+ *     Returns:
+ *         void
+ */
+void HandlerBTBM83MusicControlNoAVRCP(void *ctx, uint8_t *data)
+{
+    ConfigSetInfoCounterIncrement(CONFIG_INFO_BT_MUSIC_NO_AVRCP_COUNTER);
 }
 
 /*

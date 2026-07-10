@@ -28,7 +28,9 @@ void HandlerBTBC127BootStatus(void *, uint8_t *);
 void HandlerBTBM83AVRCPUpdates(void *, uint8_t *);
 void HandlerBTBM83Boot(void *, uint8_t *);
 void HandlerBTBM83BootStatus(void *, uint8_t *);
+void HandlerBTBM83CommandNAK(void *, uint8_t *);
 void HandlerBTBM83DSPStatus(void *, uint8_t *);
+void HandlerBTBM83MusicControlNoAVRCP(void *, uint8_t *);
 
 void HandlerTimerBTScanDevices(void *);
 void HandlerTimerBTTCUStateChange(void *);
