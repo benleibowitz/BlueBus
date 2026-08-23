@@ -51,6 +51,7 @@ void HandlerInit(BT_t *bt, IBus_t *ibus)
     memset(&Context.gmState, 0, sizeof(HandlerBodyModuleStatus_t));
     memset(&Context.lmState, 0, sizeof(HandlerLightControlStatus_t));
     Context.powerStatus = HANDLER_POWER_ON;
+    Context.ibusPowerOnStamp = now;
     Context.scanIntervals = 0;
     Context.lmLastIOStatus = 0;
     Context.cdChangerLastPoll = now;
@@ -151,8 +152,17 @@ void HandlerTimerPoweroff(void *ctx)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
     if (ConfigGetSetting(CONFIG_SETTING_AUTO_POWEROFF) == CONFIG_SETTING_ON) {
-        uint32_t lastRx = TimerGetMillis() - context->ibus->rxLastStamp;
-        if (lastRx >= HANDLER_POWER_TIMEOUT_MILLIS) {
+        uint32_t now = TimerGetMillis();
+        // The bus only counts as quiet if we were actually able to hear it.
+        // While the module is powered down we are deaf by construction, so
+        // measure from whichever came last: the final frame we received, or
+        // the moment we powered the transceiver back up. Without this the
+        // timeout stays permanently satisfied and we thrash the regulator.
+        uint32_t lastActivity = context->ibus->rxLastStamp;
+        if (context->ibusPowerOnStamp > lastActivity) {
+            lastActivity = context->ibusPowerOnStamp;
+        }
+        if ((now - lastActivity) >= HANDLER_POWER_TIMEOUT_MILLIS) {
             if (context->powerStatus == HANDLER_POWER_ON) {
                 // Destroy the UART module for IBus
                 UARTDestroy(IBUS_UART_MODULE);
@@ -164,6 +174,12 @@ void HandlerTimerPoweroff(void *ctx)
                 // Re-enable the TH3122 EN line so we can try pulling it,
                 // and the regulator low again
                 IBUS_EN = 1;
+                // The UART was torn down on the way in — its pins are unmapped
+                // and its registers zeroed. Bring it back, or we never receive
+                // another byte and the timeout above can never clear.
+                // See docs/BUGS.md B13.
+                IBusRestartUART(context->ibus);
+                context->ibusPowerOnStamp = TimerGetMillis();
                 context->powerStatus = HANDLER_POWER_ON;
             }
         }
