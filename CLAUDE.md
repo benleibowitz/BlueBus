@@ -14,6 +14,8 @@ I-Bus transceiver: Melexis TH3122. The unit emulates a **CD changer (CDC, 0x18)*
   triage order and the "frame-loss" reliability cluster (Tier A) live here.
 - **`docs/IMPROVEMENTS.md`** — leverage-ranked backlog of larger initiatives (watchdog, host
   tests, CI, refactors). `docs/BUGS.md` cross-references it; keep them in sync.
+- **`docs/NEXT_B7_H1.md`** — cold-start handoff for the top open bug (AVRCP half-connection).
+- **`docs/CAR_CAPTURE_BT.md`** — step-by-step BT-dropout capture + decision table.
 - **`docs/DEVICE_ACCESS.md`** — device/console access notes.
 
 ## Build
@@ -46,14 +48,22 @@ Output hex: `firmware/application/dist/application/production/application.produc
   build-date + start-app steps don't complete). Boot the app with `... --start` (retry a couple
   times to catch the window). Consequence: **Build Date / `--getbuild` stays stale** — verify a
   flash took via the `VERSION` *string* (e.g. `1.4.33` → `1.4.34-bl1`), not the build date.
-- Enter the bootloader without a terminal: send `BOOTLOADER\r` at 8N1, close, then run the
-  flasher. The FT231X stays enumerated across the app reboot, so `/dev/ttyUSB0` persists.
+- **`BOOTLOADER` latches — this is the easy path, no power-cycle needed.** The CLI command
+  writes EEPROM `0x07 = 0x01` and resets (`ui/cli.c:575-582`); the bootloader reads that flag
+  and **waits indefinitely**, so there is no 6-second window to hit. Sequence that works
+  headless: send `BOOTLOADER\r` at 8N1 → close the port → `--firmware <hex> --start`. The
+  FT231X stays enumerated across the reboot, so `/dev/ttyUSB0` persists. The power-cycle
+  dance above is only needed when the app is **already dead or unreachable** — if the CLI
+  answers `VERSION`, use `BOOTLOADER` instead.
+- EEPROM survives a flash — serial, UI mode, and all `SET` settings persist across `-blN`
+  bumps. `strings` can't find the version in the ELF (PIC24 packs program-space strings);
+  confirm a flash took via on-device `VERSION`, or by build-chain mtimes.
 - **The bootloader does ONE flash per fresh power-up.** Reusing an already-in-bootloader
   session handshakes (`Got Platform`) and erases, then **hangs forever after `Erasing
   Flash...`** — the retry/timeout only guards the *platform* request (`:372`); the wait for the
-  erase-ack is an unguarded loop. Fix: `pkill -f console_firmware_tool`, then start the tool and
-  **power-cycle** the unit for a clean window. (This is why "start tool, then power-cycle" is
-  mandatory, not optional.)
+  erase-ack is an unguarded loop. Fix: `pkill -f console_firmware_tool`, then get a **fresh**
+  bootloader entry (`BOOTLOADER` from the app, or a power-cycle) before retrying — never point
+  the tool at a session that already handshook.
 - **Never open `/dev/ttyUSB0` while a flash runs.** A concurrent probe throws `multiple access
   on port` and crashes/corrupts the write mid-stream. Sequence *every* port access one at a
   time; for progress, read the flasher's **output file**, never the port.
@@ -72,6 +82,18 @@ Output hex: `firmware/application/dist/application/production/application.produc
   interactive password), have the user run `sudo chmod a+rw /dev/ttyUSB0` (resets on replug).
 - Drive the CLI non-interactively with `.venv/bin/python` (pyserial 3.5 present).
   `picocom`/`minicom` are **not** installed here — only `screen`.
+- **Liveness test:** `CLIProcess` echoes every received byte unconditionally
+  (`ui/cli.c:503-507`) — no DTR or `terminalReady` gate. So **no echo = the app isn't
+  running**. A present-but-silent `/dev/ttyUSB0` usually means the PIC has no 12V: the
+  FT231X is USB-bus-powered and enumerates on its own.
+- When scripting the CLI, **send a bare `\r` first** and flush; a leftover partial line makes
+  the next command return "Command not found".
+- More read-only probes: `GET PWROFF`, `BT LIST` (PDL), `BT STATUS` (live BM83 link state —
+  needs `SET LOG BT ON` to see the reply). Writes: `REBOOT` (PIC reset, `UtilsReset()`),
+  `RESET BT` / `RESET IBUS` (zero the `GET ERR` breadcrumbs — **capture `GET ERR` first**).
+- `SET LOG <BT|IBUS|SYS|UI> ON` persists to EEPROM, so arm it before a drive and it survives
+  power cycles. `GET I2S` **always** fails on HW rev 2 (`WM88XXInit()` is gated to
+  `BOARD_VERSION_ONE`, `main.c:112-114`; no WM8804 fitted) — `DeviceID: 0000` is expected.
 - **Firmware can lag the tree:** check on-device `VERSION` before trusting `file:line`
   (a bench unit was 1.4.33 vs. tree 1.4.34). Flash to match before diagnosing/fix-testing.
 - **In-car capture:** `.venv/bin/python utility/car_capture.py` (115200 8N1) logs to
@@ -90,12 +112,22 @@ Track next/prev routing is **UI-mode dependent**, which explains several reporte
   (`cdChangerFunction != IBUS_CDC_FUNC_NOT_PLAYING` = radio has the CDC selected), **not**
   display ownership — see `docs/BUGS.md` B3 (fixed 2026-07-08; the old `videoSource == INTERNAL`
   gate killed media whenever CarPlay owned the screen).
+- **`ERR_RTX` on a live in-car bus is a hard fault signal**, not the ambiguous bench reading:
+  it means the I-Bus UART is unmapped (B13, fixed in `1.4.35-bl5`) or the wiring is open.
+  `ERR_RTX[1..3]` → `ERR_ABD` with zero RX = BlueBus is deaf, which also kills CDC
+  registration, ignition detection, and therefore the whole BT reconnect path.
+- **XOR-init idiom, recurring trap:** `UARTInit` sets `uxmode`/`uxsta` with `^=`
+  (`lib/uart.c:71-82`), so it is only correct against registers a `UARTDestroy` already
+  zeroed — running it on a live module toggles the enable bits back *off*. Same family as
+  `docs/BUGS.md` A6 (`rxError ^=`). Check for `^=` before reusing any init path.
 - The I-Bus TX/RX path silently drops frames under load (24-slot TX ring + 3-retry abandon
   + UART OERR) — `docs/BUGS.md` Tier A; this is the leading suspect for intermittent CDC dropouts.
 - Comfort-unlock has **two ignition paths** (`handler/handler_ibus.c`): **POS_0** fires on
-  ignition→OFF, `doorsLocked==1`-guarded (safe); **POS_1** fires on KL15→KLR (key to pos 1) and
-  on E38 is an **unguarded** central-lock TOGGLE → locks an already-unlocked car (`docs/BUGS.md`
-  B6). Config: `SET COMFORT UNLOCK POS0|POS1|OFF` (persists to EEPROM).
+  ignition→OFF; **POS_1** fires on KL15→KLR (key to pos 1). Both are now `doorsLocked==1`-guarded
+  (B6 fixed in `1.4.35-bl4`) — on E38 the job is a central-lock **TOGGLE**, so the guard is what
+  stops it locking an already-unlocked car. Config: `SET COMFORT UNLOCK POS0|POS1|OFF`.
+  ⚠️ **Unresolved:** a 2026-08-23 capture showed `Handler: Central Locks unlocked` firing **6×**
+  across one ignition cycle, twice back-to-back. Repeated toggles may re-lock. Not investigated.
 - **GM variant matters and is not year-derivable** — don't assume (a 2001 740i turned out GM1,
   not GM5). GM1/GM4 have **no discrete unlock job** (central-lock TOGGLE only, DIA job `0x0B`);
   GM5 has explicit unlock (`0x42`/`0x43`, central-lock job `0x14`). Read it off the bus: the
