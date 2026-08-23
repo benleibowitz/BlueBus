@@ -15,6 +15,7 @@ I-Bus transceiver: Melexis TH3122. The unit emulates a **CD changer (CDC, 0x18)*
 - **`docs/IMPROVEMENTS.md`** — leverage-ranked backlog of larger initiatives (watchdog, host
   tests, CI, refactors). `docs/BUGS.md` cross-references it; keep them in sync.
 - **`docs/NEXT_B7_H1.md`** — cold-start handoff for the top open bug (AVRCP half-connection).
+- **`docs/NEXT_B8_B10_B12.md`** — handoff for the BT reconnect / device-identity bugs.
 - **`docs/CAR_CAPTURE_BT.md`** — step-by-step BT-dropout capture + decision table.
 - **`docs/DEVICE_ACCESS.md`** — device/console access notes.
 

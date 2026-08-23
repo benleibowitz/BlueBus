@@ -1,0 +1,121 @@
+# Handoff — B8 / B10 / B12: BT reconnect + device-identity bugs
+
+**Status 2026-08-23:** all three CONFIRMED-IN-CODE against `1.4.35-bl5` (the flashed build),
+none fixed. Second priority after `docs/NEXT_B7_H1.md`. Full entries in `docs/BUGS.md`; this
+is the consolidated implementation plan.
+
+Unit: Serial 8852, HW rev **2** (BM83), BMBT UI, **one** paired phone at PDL index 0.
+
+---
+
+## Why these three are one work item
+
+**B10 and B12 share a single root cause**, and B8 is independent but lives in the same
+reconnect path, so they're worth doing in one pass with one bench session.
+
+| | Defect | Root cause |
+|---|---|---|
+| **B8** | After a *successful* pairing, `btSelectedDevice` sticks at `NONE` — BlueBus stops initiating reconnects | `PAIRING_OK` never fires `BT_EVENT_PAIRING_STATUS` |
+| **B10** | Devices-menu tap is a no-op with one paired phone | `deviceIndex` is *cleared to 0*, not invalidated |
+| **B12** | Header claims a connected device whenever paired device 0 has a name | same as B10, plus no status check at all |
+
+---
+
+## B8 — reconnect machinery disarmed by a successful pairing
+
+**Mechanism.** `BM83_DATA_BTM_STATUS_PAIRING_ON` (`lib/bt/bt_bm83.c:879-884`) fires
+`BT_EVENT_PAIRING_STATUS(ON)`; `HandlerBTPairingStatus` (`handler/handler_bt.c:604-612`)
+parks `btSelectedDevice` at `HANDLER_BT_SELECTED_DEVICE_NONE` (`0xF`,
+`handler/handler_common.h:20`). Only the `else` branch restores it to `0` — and
+`PAIRING_OK` (`bt_bm83.c:894-900`) **fires no event at all**. Only `PAIRING_NOK`
+(`:902-907`) does. So a *successful* pairing leaves the sentinel latched.
+
+**What that disarms** — three guards keyed on `btSelectedDevice != NONE`:
+1. `handler_bt.c:943` — `HandlerTimerBTScanDevices`, the 5 s reconnect poll. **BlueBus stops
+   reaching out entirely.**
+2. `handler_bt.c:917` — the standby branch that re-arms `BTCommandSetConnectable(ON)`.
+3. `handler_bt.c:445` — reconnect from the disconnect handler (note `:444`, the
+   `SetConnectable(ON)` call, runs *before* the guard, so it still fires).
+
+**Second entrance:** `HandlerUICloseConnection` (`handler.c:103-113`), triggered by
+`UI_EVENT_CLOSE_CONNECTION` when Pairing Mode is switched on with a device connected
+(`ui/bmbt.c:3515-3517`), also parks it at `NONE`. Any fix must cover both.
+
+**Fix direction.** Fire `BT_EVENT_PAIRING_STATUS`/`BT_STATE_OFF` from the `PAIRING_OK` case
+too. More robustly: stop treating `NONE` as a *persistent* state — let the scan timer fall
+back to `CONFIG_SETTING_LAST_CONNECTED_DEVICE` rather than standing down.
+
+**Note it is a half-lockout, not a full one.** On an ordinary drop the BM83 emits `ACL_DISCO`
+(`bt_bm83.c:1007`), which fires `DEVICE_DISCONNECTED` (`:1015`) → `handler_bt.c:444` re-arms
+connectable ungated. So the *phone* can still initiate. B8 costs BlueBus's own initiative.
+
+---
+
+## B10 + B12 — `deviceIndex` is cleared, not invalidated
+
+`BTClearActiveDevice` (`lib/bt/bt_common.c:26-28`) assigns `BTConnectionInit()`, which
+`memset`s to zero (`:94-102`). So after **any** disconnect, `activeDevice.deviceIndex == 0`
+— indistinguishable from "paired device 0 is active".
+
+Consequences:
+- **B12** — `BMBTHeaderWrite` (`ui/bmbt.c:729-734`) prints
+  `pairedDevices[activeDevice.deviceIndex].deviceName` and tests only `strlen(...) > 0`.
+  Never checks `activeDevice.status`, `bt->status`, or the profile ids.
+- **B10** — `ui/bmbt.c:3541` only raises `UI_EVENT_INITIATE_CONNECTION` when
+  `activeDevice.deviceIndex != selectedDeviceId`. With one phone (index 0) that is `0 != 0`
+  → the tap does nothing, silently.
+- **B10 also affects the CD53/MID menu** (resolved 2026-08-23, previously an open question):
+  `ui/menu/menu_singleline.c:1353` has the **identical** guard, and `:1337` uses the same
+  comparison to render "already connected". Fix both.
+- Cosmetic sibling: the Devices-menu "connected" asterisk (`ui/bmbt.c:1056`) is painted on
+  device 0 unconditionally.
+
+### ⚠️ Design constraint — do NOT just add an out-of-range sentinel
+
+`docs/BUGS.md` B10/B12 originally suggested giving `BTConnectionInit()` a
+`deviceIndex = BT_DEVICE_INDEX_NONE` sentinel. **That is the wrong first move.** There are
+**21 readers of `activeDevice.deviceIndex`**, and many use it directly as an array index into
+`pairedDevices[]` with no bounds check — e.g. `ui/bmbt.c:729, 2006, 2852`,
+`handler/handler_bt.c:507, 558, 1079`, `lib/bt.c:252`, `lib/bt/bt_bc127.c:606, 1650, 1776`,
+`lib/bt/bt_bm83.c:1362`. An out-of-range sentinel turns every one of those into an
+out-of-bounds read.
+
+**Preferred fix:** leave the cleared value at `0` and gate the *display and selection* sites
+on `activeDevice.status == BT_DEVICE_STATUS_CONNECTED` instead. That is a small, local change
+at the four sites that actually care (`bmbt.c:729`, `:1056`, `:3541`,
+`menu_singleline.c:1337`/`:1353`) and cannot break any indexing reader.
+
+If a sentinel is still wanted later, it must be a separate audited pass over all 21 sites.
+
+Caveat worth checking on hardware: `activeDevice.status` is only ever set to
+`BT_DEVICE_STATUS_CONNECTED` at `bt_bm83.c:1030` (`ACL_CONN`) and `bt_bc127.c:1648, 1912`.
+Confirm it is actually set in the ordinary BM83 connect flow before relying on it as the gate
+— if `ACL_CONN` doesn't always arrive, gate on `a2dpId != 0` instead.
+
+---
+
+## How to verify (all deterministic, no waiting for an intermittent failure)
+
+From `docs/CAR_CAPTURE_BT.md`, Tests A–C. Ignition must be **on** — several BT paths
+early-return when the firmware thinks it is off.
+
+- **B12** — connect the phone, turn phone Bluetooth **off**, look at the BlueBus header.
+  Broken = still shows the phone's name. Fixed = "No Device".
+- **B10** — while disconnected, BMBT → Devices → tap the phone. Broken = nothing happens.
+  Fixed = a connection attempt appears in the log.
+- **B8** — with `SET LOG BT ON`, connect, then turn phone Bluetooth **off for 2 minutes** and
+  watch. The phone being off is what makes this clean: anything in the log is BlueBus-initiated,
+  with no iOS auto-reconnect to confuse it. Broken = no link-back attempts at all.
+  Fixed = attempts roughly every 5 s / per the 15 s `BT_CONNECTION_TIMEOUT_MS` backpressure.
+
+Re-pair the phone before testing B8 — the sentinel only latches after a *successful* pairing,
+and a reboot resets `btSelectedDevice` to 0 (`handler.c:40`), masking it.
+
+## Traps
+
+- **`RESET BT` zeroes the `GET ERR` breadcrumbs** — capture `GET ERR` before resetting.
+  Counters saturate at `0xFE`.
+- **The BMBT header is not a diagnostic signal** until B12 is fixed — that is the whole point
+  of B12, and it misled a full round of diagnosis in the last session.
+- Don't confuse a B8 symptom with **B13** (fixed): B13's tell is `IBus TX Abandons` climbing
+  and `ERR_RTX` on a live bus; B8 shows a healthy bus with no link-back frames.

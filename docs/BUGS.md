@@ -806,13 +806,21 @@ never fires and nothing happens — no reconnect, and no feedback that the tap w
 
 The guard's intent is "don't re-connect the device we're already on", but it uses a field
 that is *cleared* rather than *invalidated*, so "disconnected" and "device 0 is active" are
-indistinguishable. **Fix direction:** give `BTConnectionInit()` an explicit
-`deviceIndex = BT_DEVICE_INDEX_NONE` sentinel (or gate on
-`activeDevice.status == BT_DEVICE_STATUS_CONNECTED &&
- activeDevice.deviceIndex == selectedDeviceId`) so a tap while disconnected always
-initiates. Pairs with B8 — together they remove every in-car recovery short of an ignition
-cycle or a re-pair. `ui/menu/menu_singleline.c:1356` (CD53/MID device menu) should be
-checked for the same guard.
+indistinguishable.
+
+**Open question RESOLVED 2026-08-23: yes, the CD53/MID menu has the same bug.**
+`ui/menu/menu_singleline.c:1353` carries the identical guard, and `:1337` uses the same
+comparison to render "already connected". Fix both.
+
+**Fix direction — corrected 2026-08-23.** An out-of-range `deviceIndex` sentinel (this
+entry's original suggestion) is **unsafe**: there are 21 readers of
+`activeDevice.deviceIndex` and many index `pairedDevices[]` with no bounds check
+(`ui/bmbt.c:729, 2006, 2852`, `handler/handler_bt.c:507, 558, 1079`, `lib/bt.c:252`,
+`lib/bt/bt_bc127.c:606, 1650, 1776`, `lib/bt/bt_bm83.c:1362`). Prefer leaving the cleared
+value at `0` and gating the display/selection sites on
+`activeDevice.status == BT_DEVICE_STATUS_CONNECTED`. See `docs/NEXT_B8_B10_B12.md`.
+Pairs with B8 — together they remove every in-car recovery short of an ignition cycle or a
+re-pair.
 
 ---
 
@@ -917,10 +925,10 @@ Same root cause as **B10**: `deviceIndex` is *cleared* to a valid index rather t
 Devices menu has the identical flaw — the "connected" asterisk at `ui/bmbt.c:1056`
 (`idx == context->bt->activeDevice.deviceIndex`) is painted on device 0 unconditionally.
 
-**Fix direction:** one shared sentinel fixes B10 and B12 together — give `BTConnectionInit()`
-a `deviceIndex = BT_DEVICE_INDEX_NONE` value, then gate the header and the asterisk on
-`activeDevice.status == BT_DEVICE_STATUS_CONNECTED`. Cheap, and it restores the display's
-value as a diagnostic.
+**Fix direction:** gate the header and the asterisk on
+`activeDevice.status == BT_DEVICE_STATUS_CONNECTED`. Cheap, local, and it restores the
+display's value as a diagnostic. (Do **not** reach for an out-of-range `deviceIndex`
+sentinel — see the corrected note under B10.) Plan: `docs/NEXT_B8_B10_B12.md`.
 
 ---
 
