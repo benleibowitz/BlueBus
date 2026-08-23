@@ -162,6 +162,7 @@ typedef struct HandlerContext_t {
     uint8_t lightingStateTimerId;
     uint8_t avrcpRegisterStatusNotifierTimerId;
     uint8_t bm83PowerStateTimerId;
+    uint32_t ibusPowerOnStamp;
     uint32_t cdChangerLastPoll;
     uint32_t cdChangerLastStatus;
     uint32_t gearLastStatus;

@@ -608,6 +608,17 @@ with no detection and no recovery path for a broken AVRCP channel:
 
 **Two candidate mechanisms (identical symptom either way):**
 
+> **H1 OBSERVED LIVE 2026-08-23.** A boot capture caught
+> `WARNING: BT: Music Control 05 - AVRCP link unopened` followed by
+> `BM83: TX: AA 00 03 04 00 05` — the firmware firing `Music_Control` into an unopened AVRCP
+> link. BlueBus then reported CDC status `39 00 82` (STOP / `FUNC_NOT_PLAYING`) to the RAD,
+> so the radio stayed silent even though the phone believed it was playing. It self-healed
+> once the phone completed a multi-profile link (`BT STATUS` → link state `0x06`).
+> Counters over one session: `Music Cmd w/o AVRCP` 132 → 139, `Command NAKs` 144 → 150
+> (last always `04 -> 01`, i.e. `MUSIC_CONTROL` refused). `BM83 Max Link DB: 0` throughout,
+> so H2 remains dead and **H1 is the live mechanism**. The unimplemented watchdog
+> (`HandlerTimerBTBM83AVRCPPlaybackState`, an empty stub) is the missing recovery.
+
 - **H1 (most likely): half-connection — A2DP up, AVRCP down.** Either the iPhone's pairing
   record went stale (classic iOS failure mode, cured only by forget + re-pair) or the BM83's
   AVRCP task wedged. Firmware can neither see it (blind spots 1-2) nor heal it (blind spot 3).
@@ -683,6 +694,353 @@ patchiness returns; if it does, check `BM83 Max Link DB` in `GET ERR` before doi
 - Recovery: if `a2dpId != 0 && avrcpId == 0` persists >N seconds, re-drive the connection
   (implement the empty `HandlerTimerBTBM83AVRCPPlaybackState` stub, cf. D2); and/or reset the
   BM83 across long ignition-off periods so stale module state can't persist for days.
+
+---
+
+### B8. [CONFIRMED-IN-CODE · 2026-08-23 · S2] Auto-reconnect machinery is permanently disarmed by a *successful* pairing (`btSelectedDevice` stuck at `NONE`)
+
+**Symptom (user report, 2026-08-23):** every so often Bluetooth drops (or fails to connect)
+and nothing recovers it short of clearing pairings + restarting BT on the iPhone + re-pairing
+from scratch. Distinct from B7 — there, audio kept playing and only *transport* was dead.
+Here the **link itself** is gone.
+
+**Evidence — the sticky sentinel:**
+
+- `lib/bt/bt_bm83.c:879-884` — `BM83_DATA_BTM_STATUS_PAIRING_ON` fires
+  `BT_EVENT_PAIRING_STATUS` with `BT_STATE_ON`.
+- `handler/handler_bt.c:604-612` (`HandlerBTPairingStatus`) — on `ON` it sets
+  `context->btSelectedDevice = HANDLER_BT_SELECTED_DEVICE_NONE` (`0xF`,
+  `handler/handler_common.h:20`); only the `else` branch restores it to `0`.
+- `lib/bt/bt_bm83.c:894-900` — `BM83_DATA_BTM_STATUS_PAIRING_OK` (pairing **succeeded**)
+  does **not** fire `BT_EVENT_PAIRING_STATUS` at all. Only `PAIRING_NOK`
+  (`:902-907`) does. → after a successful pairing `btSelectedDevice` stays `NONE`.
+
+**What that disarms** — three guards all key on `btSelectedDevice != NONE`:
+
+1. `handler/handler_bt.c:943` — `HandlerTimerBTScanDevices`, the 5 s / 60 s reconnect poll.
+   With `NONE` it never calls `HandlerBTConnect`. **BlueBus stops initiating reconnects.**
+2. `handler/handler_bt.c:917` — `HandlerBTBM83BootStatus`'s standby branch, which is what
+   re-arms `BTCommandSetConnectable(BT_STATE_ON)` when the module falls back to standby.
+   **The module is not made connectable again**, so the phone cannot initiate either.
+3. `handler/handler_bt.c:445` — `HandlerBTDeviceDisconnected` skips `HandlerBTConnect`
+   (it does still call `SetConnectable(ON)` at `:444`, before the guard).
+
+**Scope — this is a half-lockout, not a full one.** Connectable is deliberately turned
+**off** once a device is fully linked (`handler/handler_bt.c:529`, single-device design).
+But on an ordinary drop the BM83 emits `ACL_DISCO` (`lib/bt/bt_bm83.c:1007`), and because
+the prior `bt->status` was `CONNECTED` that fires `BT_EVENT_DEVICE_DISCONNECTED` (`:1015`)
+→ `handler/handler_bt.c:444` re-arms connectable **ungated**. So the *phone* can still
+initiate. What B8 costs is **BlueBus's own ability to initiate a reconnect** — guards (1)
+and (2) above. The car never reaches out again; recovery depends entirely on the phone.
+
+⚠️ Therefore B8 does **not** by itself explain "the phone can't connect either." That
+requires additionally either (a) a **missed** disconnect event — no `ACL_DISCO`/`STANDBY_ON`,
+so `:444` never runs and connectable stays off — or (b) a phone-side link-key mismatch,
+which no firmware change fixes. Code reading cannot separate those; see the capture below.
+
+**Known recoveries** (consistent with the user's experience):
+- Re-pairing — creates a fresh link directly, bypassing the disarmed machinery.
+- Ignition **off → on** — `handler/handler_ibus.c:981` calls `BTCommandSetConnectable(ON)`
+  and then `BTCommandConnect()` on the last-connected device, both **ungated** by
+  `btSelectedDevice`. ⚠️ **`SET IGNITION ALWAYS ON` removes this rescue**
+  (`handler/handler_ibus.c:477` keeps the internal status pinned, so the off→on edge in
+  `HandlerIBusIKEIgnitionStatus` never fires). Confirm the user's setting.
+- **BMBT → Devices → select the phone** — `ui/bmbt.c:3541-3547` raises
+  `UI_EVENT_INITIATE_CONNECTION` → `HandlerUIInitiateConnection` (`handler.c:127-133`)
+  writes a real index into `btSelectedDevice`, re-arming everything. **But it is guarded by
+  `activeDevice.deviceIndex != selectedDeviceId` (`ui/bmbt.c:3541`), and
+  `BTClearActiveDevice` resets `deviceIndex` to `0` on every disconnect
+  (`lib/bt/bt_common.c:26-28`, `BTConnectionInit` memsets to 0).** So for the common
+  single-phone case (device index 0) the guard is `0 != 0` → **false, and selecting the
+  phone does nothing at all.** Tracked as B10 — it makes the obvious in-car workaround a
+  no-op for exactly the users who need it.
+
+**Same trap, second entrance:** `handler.c:103-113` (`HandlerUICloseConnection`, fired by
+`UI_EVENT_CLOSE_CONNECTION` when Pairing Mode is switched on with a device connected,
+`ui/bmbt.c:3515-3517`) also parks `btSelectedDevice` at `NONE`.
+
+**Fix direction (not yet applied):** fire `BT_EVENT_PAIRING_STATUS` / `BT_STATE_OFF` from
+the `PAIRING_OK` case as well — or, more robustly, stop using `NONE` as a *persistent*
+state: treat it as "no manual selection" and let the scan timer fall back to
+`CONFIG_SETTING_LAST_CONNECTED_DEVICE` instead of standing down. Needs a bench repro
+(pair a phone, then force a link drop, and watch whether `HandlerBTConnect` ever runs)
+before flashing.
+
+**Confirm on hardware — this capture is the discriminator.** `SET LOG BT ON` across a
+failure, then read the disconnect moment:
+- `BT: Device Disconnected` / `BT: Standby On` **present**, but no link-back attempts
+  afterwards → **B8 is live** (BlueBus stood down; connectable was re-armed, so the phone
+  should still be able to get in — if it can't, something else is also wrong).
+- **No disconnect line at all** → the event was missed, `:444` never ran, connectable is
+  still off → a *different* bug, and the true cause of "phone can't connect."
+- **`BT: Power Off` with no boot lines after it** → **B11**, which supersedes this entry as
+  the explanation for the 2026-08-23 incident (module off, nothing turns it back on).
+Grab `GET ERR` (the 0xA2-0xA6 BT breadcrumbs) and `VERSION` before the drive.
+
+---
+
+### B9. [CONFIRMED-IN-CODE · 2026-08-23 · S4] NULL deref in `BM83ProcessEventReadLinkStatus`'s standby branch
+
+`lib/bt/bt_bm83.c:1322` fires `EventTriggerCallback(BT_EVENT_BOOT_STATUS, 0)` — a NULL data
+pointer — while every sibling caller passes a real one (`:891`, `:1000`,
+`lib/bt/bt_bc127.c:2086` is the BC127 handler's own). The consumer
+`HandlerBTBM83BootStatus` (`handler/handler_bt.c:911`) dereferences unconditionally:
+`uint8_t type = *data;`. On PIC24 address `0` is SFR space, so this reads garbage rather
+than trapping — the standby re-arm of connectable is then silently skipped.
+
+**Severity is low only by luck of reachability:** `BM83ProcessEventReadLinkStatus` is
+reached solely from `BM83_EVT_READ_LINK_STATUS_REPLY` (`:1669`), and the only caller of
+`BM83CommandReadLinkStatus` is the manual CLI command at `ui/cli.c:377`. It does not fire
+in the car. Fix alongside B8 — one-line: pass `&state` like the BTM-status path does.
+
+---
+
+### B10. [CONFIRMED-IN-CODE · 2026-08-23 · S3] BMBT "select a device" is a no-op when only one phone is paired
+
+`ui/bmbt.c:3541` only raises `UI_EVENT_INITIATE_CONNECTION` when
+`context->bt->activeDevice.deviceIndex != selectedDeviceId`. On disconnect,
+`BTClearActiveDevice` (`lib/bt/bt_common.c:26-28`) replaces `activeDevice` with a
+zero-initialised `BTConnectionInit()` (`:94-102`), so `deviceIndex` becomes **0**. A user
+with one paired phone (index 0) who taps it in the Devices menu hits `0 != 0` → the event
+never fires and nothing happens — no reconnect, and no feedback that the tap was ignored.
+
+The guard's intent is "don't re-connect the device we're already on", but it uses a field
+that is *cleared* rather than *invalidated*, so "disconnected" and "device 0 is active" are
+indistinguishable. **Fix direction:** give `BTConnectionInit()` an explicit
+`deviceIndex = BT_DEVICE_INDEX_NONE` sentinel (or gate on
+`activeDevice.status == BT_DEVICE_STATUS_CONNECTED &&
+ activeDevice.deviceIndex == selectedDeviceId`) so a tap while disconnected always
+initiates. Pairs with B8 — together they remove every in-car recovery short of an ignition
+cycle or a re-pair. `ui/menu/menu_singleline.c:1356` (CD53/MID device menu) should be
+checked for the same guard.
+
+---
+
+### B11. [CONFIRMED-IN-CODE · 2026-08-23 · S2 · NOT the 2026-08-23 cause] BM83 power-off is a dead end — the boot watchdog is deleted after the first boot and the real power-off event never re-arms it
+
+> **Superseded as the incident explanation by B13.** Live `GET ERR` on the unit showed
+> `BM83 Command NAKs: 144 (Last: 04 -> 01)` — the module had been *alive and refusing*
+> commands, contradicting this entry's prediction that a powered-off module would show 0
+> NAKs. The real cause of the 2026-08-23 lockout was the I-Bus UART teardown (B13). The
+> structural defect below is still real and worth fixing, but downgraded to S2 and no longer
+> the lead hypothesis.
+
+**Symptom (user report, 2026-08-23, in car):** BlueBus's screen claimed it was connected to
+the phone; the **iPhone** showed no connection and its connect attempt returned "connection
+unsuccessful". Clearing pairings on BlueBus, toggling Pairing Mode off/on, and cycling
+Bluetooth on the phone did not help — **BlueBus never appeared in the iPhone's device list
+at all.** A device that cannot be discovered even in pairing mode is not "wedged link
+state"; it is a module that is not on the air.
+
+**Evidence — the recovery path exists but is disarmed:**
+
+1. `handler/handler_bt.c:1185-1215` (`HandlerTimerBTBM83ManagePowerState`) is exactly the
+   right watchdog: while `bt->powerState == BT_STATE_OFF` it walks the `BT_RST` / `BT_MFB`
+   hardware boot sequence to bring the module back.
+2. `handler/handler_bt.c:890-895` (`HandlerBTBM83Boot`, on `BT_EVENT_BOOT`) calls
+   `TimerUnregisterScheduledTaskById(context->bm83PowerStateTimerId)` — **deleting that
+   watchdog** as soon as the module boots once. `handler/handler_bt.c:158` is the *only*
+   registration; nothing ever re-registers it.
+3. The power-off notification that actually occurs in the field —
+   `BM83ProcessEventBTMStatus`'s `BM83_DATA_BTM_STATUS_POWER_OFF`
+   (`lib/bt/bt_bm83.c:873-877`) — sets `powerState = BT_STATE_OFF` and
+   `status = BT_STATUS_OFF` and **does not fire `BT_EVENT_BOOT`**. Its twin in
+   `BM83ProcessEventReadLinkStatus` (`:1303-1309`) *does*, with the comment
+   "Call the boot event so we can turn the BT Module back on" — but that function is only
+   reachable from the manual CLI command (see B9).
+
+**Net:** once the BM83 reports itself powered off after the initial boot, **nothing turns it
+back on.** No watchdog (deleted at step 2), no boot event (step 3). Every subsequent command
+— `BM83CommandPairingEnable`, `BM83CommandRestore`, link-back — is written into a UART that
+nothing is listening to. The module stays dark until the **PIC** reboots, which in normal
+operation never happens (BlueBus is on constant battery; see B7).
+
+**Recovery:** cut power to the BlueBus (fuse / disconnect) and re-power. PIC reset →
+`BT_EVENT_BOOT` → `BM83CommandPowerOn` → PDL read → connectable.
+
+**Scope caveat — this covers a module that *reports* `POWER_OFF`.** A module that wedges
+while still reporting powered-on leaves `powerState == BT_STATE_ON`, and even a restored
+watchdog would not fire. The `SET LOG BT ON` capture is what separates the two: look for
+`BT: Power Off` with **no** boot lines after it. If `BT: Power Off` never appears, this
+entry is not the incident's cause and the silent-wedge branch is.
+
+**Corroborating breadcrumb:** a powered-off module does not NAK, it simply stops answering.
+So `GET ERR` showing **`BM83 Command NAKs: 0`** alongside this symptom *supports* B11; a
+non-zero NAK count with a recent MMI action as the last command would instead mean the
+module was alive and refusing, pointing elsewhere.
+
+**Fix direction (drafted, not applied):** stop deleting the watchdog — either drop the
+`TimerUnregisterScheduledTaskById` call in `HandlerBTBM83Boot` and let
+`HandlerTimerBTBM83ManagePowerState` idle harmlessly while `powerState != BT_STATE_OFF`, or
+re-register it from the `BTM_STATUS` `POWER_OFF` case. Adding
+`EventTriggerCallback(BT_EVENT_BOOT, 0)` to `lib/bt/bt_bm83.c:873-877` would also work but
+re-powers via a command rather than the RST/MFB lines, so it cannot recover a module that
+has stopped parsing UART. Prefer restoring the watchdog. **Test on the bench before
+flashing** — B5's reverted self-heal is the precedent for why an unattended recovery loop
+in this area needs a hardware repro first.
+
+**Bonus: this also fixes a latent timer-slot clobber (S4).** `TimerUnregisterScheduledTaskById`
+memsets the slot (`lib/timer.c:164-168`) and `TimerRegisterScheduledTask` **reuses empty
+slots** (`lib/timer.c:105-115`), while `context->bm83PowerStateTimerId` keeps the stale
+index. Runtime registrations exist (`handler/handler_ibus.c:1753` and `:1830`, the PDC
+distance timer, registered on entering reverse), so a *second* `BT_EVENT_BOOT` — e.g. the
+module rebooting after an MMI restore — would silently unregister whatever task had taken
+the freed slot. Removing the unregister call eliminates this for free.
+
+---
+
+### B12. [CONFIRMED-IN-CODE · 2026-08-23 · S3] BMBT header claims a connected device whenever device 0 has a name — connection state is never checked
+
+**This is why the user's screen said "connected to Ben's iPhone" while the phone disagreed.**
+It is a display defect, **not** evidence of stale connection state in RAM — do not use that
+screen as a diagnostic signal.
+
+`ui/bmbt.c:729-734` (`BMBTHeaderWrite`):
+
+```c
+BTPairedDevice_t *dev = &context->bt->pairedDevices[context->bt->activeDevice.deviceIndex];
+if (strlen(dev->deviceName) > 0) {
+    BMBTHeaderWriteDeviceName(context, dev->deviceName);
+} else {
+    BMBTHeaderWriteDeviceName(context, LocaleGetText(LOCALE_STRING_NO_DEVICE));
+}
+```
+
+The only test is whether the name string is non-empty. `activeDevice.status`,
+`bt->status`, and the profile ids are all ignored. And `BTClearActiveDevice`
+(`lib/bt/bt_common.c:26-28`) resets `deviceIndex` to **0** on every disconnect
+(`BTConnectionInit` memsets, `:94-102`) — so after any disconnect the header indexes
+paired device 0 and prints its name as though it were connected.
+
+Same root cause as **B10**: `deviceIndex` is *cleared* to a valid index rather than
+*invalidated*, so "disconnected" is indistinguishable from "device 0 is active". The
+Devices menu has the identical flaw — the "connected" asterisk at `ui/bmbt.c:1056`
+(`idx == context->bt->activeDevice.deviceIndex`) is painted on device 0 unconditionally.
+
+**Fix direction:** one shared sentinel fixes B10 and B12 together — give `BTConnectionInit()`
+a `deviceIndex = BT_DEVICE_INDEX_NONE` value, then gate the header and the asterisk on
+`activeDevice.status == BT_DEVICE_STATUS_CONNECTED`. Cheap, and it restores the display's
+value as a diagnostic.
+
+---
+
+---
+
+### B13. [CONFIRMED-IN-CODE + REPRODUCED + MITIGATED ON DEVICE · 2026-08-23 · S1] Auto-Power Off permanently destroys the I-Bus UART after 61 s of bus silence — latching, recoverable only by a PIC reset
+
+**This is the root cause of the recurring "BlueBus is dead when I get back in the car"
+family, and it supersedes B11 as the explanation for the 2026-08-23 incident.**
+Diagnosed live on the user's unit (`1.4.35-bl4`, Serial 8852) with the car's ignition on.
+
+**Observed on the device, before the fix:**
+
+- `SET LOG IBUS ON` + 20 s passive listen → **zero bytes**, in a running car with the radio
+  powered and the bus demonstrably chattering.
+- `GET IBUS` → `ERR_RTX[1]`, `ERR_RTX[2]`, `ERR_RTX[3]`, `ERR_ABD` — BlueBus queues frames,
+  never reads them back, and abandons them (the A3 path).
+- Radio offered only **tape and FM**: no CD source, i.e. the CDC was never registered.
+- 75 s watch with BT logging on and one paired device in standby → **zero link-back
+  attempts**.
+- `GET PWROFF` → **`Auto-Power Off: On`**.
+
+**Mechanism (all CONFIRMED-IN-CODE):**
+
+1. `HandlerTimerPoweroff` (`handler.c:150-171`) runs every `HANDLER_INT_POWEROFF` = **1000 ms**
+   (`handler/handler_common.h:59`).
+2. With `CONFIG_SETTING_AUTO_POWEROFF == ON`, once `TimerGetMillis() - ibus->rxLastStamp`
+   exceeds `HANDLER_POWER_TIMEOUT_MILLIS` = **61000 ms** (`handler_common.h:88`) it calls
+   `UARTDestroy(IBUS_UART_MODULE)` and drops `IBUS_EN = 0`.
+3. `UARTDestroy` (`lib/uart.c:103-125`) **unmaps the peripheral pin select** — `_U1RXR = 0`
+   for RX and `UtilsSetRPORMode(uart->txPin, 0)` for TX. The UART is now electrically
+   disconnected from its pins.
+4. The next tick takes the `else` branch: `IBUS_EN = 1; powerStatus = HANDLER_POWER_ON;` —
+   and **nothing re-initializes the UART.** `UARTInit` for the I-Bus exists in exactly one
+   place, `IBusInit()` (`lib/ibus.c:46`), called once from `main.c:124`.
+5. So RX is now impossible → `rxLastStamp` can never advance → the 61 s condition stays true
+   **forever**, and the handler just toggles `IBUS_EN` once a second in perpetuity.
+6. TX is still queued and "transmitted" into unmapped pins, so the loopback readback never
+   arrives → `ERR_RTX[1..3]` → `ERR_ABD` (`lib/ibus.c:1194-1213`). That is precisely the
+   signature observed.
+
+**Why it latches in normal use:** park the car, the bus goes quiet, 61 s elapse, the UART is
+destroyed. It never comes back — not on ignition-on, not on any menu action. Only a **PIC
+reset** (power cycle, or the `REBOOT` CLI command) restores it. It doesn't fire every time
+because the bus doesn't always stay silent for 61 consecutive seconds before you return,
+which is exactly why the symptom reads as intermittent.
+
+**Downstream consequences — this one defect produces the whole reported symptom set:**
+
+- **Radio loses the CD changer** (tape/FM only): the CDC announce and poll responses never
+  reach the RAD.
+- **Bluetooth never reconnects:** BlueBus learns ignition state from IKE frames. With no RX,
+  `ibus->ignitionStatus` stays `IBUS_IGNITION_OFF`, so `HandlerTimerBTScanDevices`
+  (`handler/handler_bt.c:940-942`) early-returns on every 5 s tick. Measured: 0 attempts in 75 s.
+- **The phone can't connect either:** the ignition-on path (`handler/handler_ibus.c:981`)
+  that calls `BTCommandSetConnectable(BT_STATE_ON)` never fires, so the module stays
+  non-connectable from the last successful link (`handler_bt.c:529`). This is the full
+  lockout B8 could not account for on its own — and it explains "nothing I can do to get it
+  back other than clearing pairings and re-pairing", since pairing mode is the one path that
+  doesn't depend on connectable being re-armed.
+- **A stale BMBT header** ("connected to Ben's iPhone" while the phone disagrees): the GT
+  retains the last text written to it indefinitely, so the screen keeps showing whatever was
+  painted before the bus died. Compounded by B12, which never checks connection state anyway.
+
+**Session evidence recorded 2026-08-23 (after the fix):** `GET ERR` now reads
+`IBus TX Abandons: 3` — up from 0 earlier the same session. Those three abandons are this
+bug's fingerprint: frames queued and thrown away while the UART was unmapped. A non-zero
+abandon count with a healthy bus is the after-the-fact tell that B13 latched at some point.
+
+**Mitigation applied on the device 2026-08-23:** `SET PWROFF OFF`, then `REBOOT`. Verified
+immediately after: I-Bus RX flowing (IKE `80`, GT `3B`, RAD `68`, LCM `D0`), `RAD→CDC` poll
+`68 03 18 01` answered by `18 04 68 02 00` `[SELF]`, GT track-title writes, and
+`BT: Device Connected` — the phone re-linked on its own within ~15 s of boot. Cost of the
+workaround: the TH3122 stays enabled, so standby current is slightly higher.
+
+**Fix WRITTEN + COMPILES 2026-08-23 — NOT flashed, NOT verified on hardware.** Approach (a),
+re-initialize on wake, chosen over "stop tearing the UART down" because `IBUS_EN` gates a
+*regulator* (`main.c:83`): the TH3122 really does lose power, and a UART TX pin idles high,
+so releasing the pins is genuine backfeed protection worth keeping.
+
+- **`IBusRestartUART(IBus_t *)`** (`lib/ibus.c`, declared in `lib/ibus.h`) re-runs `UARTInit`
+  with the same parameters, re-registers the module handler, and clears the partial RX frame.
+  Two hazards handled explicitly, both commented in place:
+  - It builds into a **local** and drops `SetUARTRXIE` before assigning to `ibus->uart`.
+    `UARTInit` enables the RX interrupt before returning while `UARTModules[]` still points
+    at the old struct, so a direct assignment could take an interrupt into a half-copied
+    `UART_t` and a torn `CharQueue`.
+  - It is only correct **after** a `UARTDestroy`. `UARTInit` sets the module enable bits with
+    `^=`, so running it on a live UART toggles them back off — the same trap as A6.
+- **`HandlerTimerPoweroff`** (`handler.c`) now calls it on the wake branch, and measures
+  quiet time from `max(ibus->rxLastStamp, ibusPowerOnStamp)` using a new
+  `HandlerContext_t.ibusPowerOnStamp` (`handler/handler_common.h`). The second half is
+  load-bearing: while powered down we are deaf by construction, so `rxLastStamp` can never
+  advance and the timeout would stay permanently satisfied. A separate stamp was used rather
+  than back-dating `rxLastStamp` because two other consumers read that field as a literal
+  last-byte time (`lib/ibus.c:1116` TX idle gating, `:1177` RX frame assembly timeout).
+
+**Duty cycle, so the numbers don't read as a new problem:** today the broken code toggles
+`IBUS_EN` at **1 Hz forever** with a dead UART. Fixed, it is ~1 s off per 62 s with a working
+UART — the change *reduces* regulator cycling.
+
+**VERIFIED IN CAR 2026-08-23 as `1.4.35-bl5`.** Procedure: flash, `SET PWROFF ON`,
+`SET LOG IBUS ON`, capture across an ignition-off/on cycle. Result:
+
+- I-Bus RX flowed normally to `t=157.4s`, then a **183.8 s gap** (key out) — comfortably past
+  the 61 s threshold, so the poweroff timer fired and tore the UART down.
+- **RX resumed at `t=341.2s`**, followed by `INFO: BMBT Detected`, `DEBUG: Ign On`, and
+  `Handler: Send CDC status preemptively` — the CDC re-registered with the radio on its own.
+- Zero `ERR_RTX` / `ERR_ABD` / `ERR_COL` / `OERR` across the whole capture, and `GET ERR`
+  still reads `IBus TX Abandons: 0` with `Auto-Power Off: On`.
+
+On the pre-fix firmware that gap is **permanent** — this is the decisive discriminator, since
+the recovery half of the cycle is exactly what could not be tested on the bench. Add a host
+regression test once the harness exists (IMPROVEMENTS #3): "destroy + wake leaves the I-Bus
+able to RX".
+
+**Note for future triage:** `ERR_RTX` on a *powered, in-car* bus is a strong tell for this
+bug. `docs/BUGS.md`'s earlier reading of `ERR_RTX` as "ambiguous, probably an undriven bench
+bus" (2026-07-07 probe note) is correct only on the bench — in the car it means the UART is
+gone or the wiring is open.
 
 ---
 

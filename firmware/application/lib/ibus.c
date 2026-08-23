@@ -14,6 +14,7 @@
 #include "config.h"
 #include "log.h"
 #include "event.h"
+#include "sfr_setters.h"
 #include "timer.h"
 #include "utils.h"
 
@@ -29,6 +30,49 @@ static const uint8_t IBUS_SES_NAV_ZOOM_CONSTANT[IBUS_SES_ZOOM_LEVELS] = {
 };
 
 static const uint8_t IBUS_DAYS_IN_MONTH[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+
+/**
+ * IBusRestartUART()
+ *     Description:
+ *         Re-initialize the I-Bus UART after HandlerTimerPoweroff() tore it
+ *         down with UARTDestroy(). Without this the module stays deaf forever:
+ *         UARTDestroy() unmaps the peripheral pin select, so no byte can ever
+ *         arrive again, rxLastStamp can never advance, and every feature that
+ *         keys on I-Bus traffic (CDC registration, ignition detection, and
+ *         therefore the whole Bluetooth reconnect path) dies with it.
+ *         See docs/BUGS.md B13.
+ *
+ *         MUST only be called on a module that UARTDestroy() has zeroed:
+ *         UARTInit() sets the module enable bits with XOR, so running it
+ *         against a live UART toggles them back OFF (same trap as A6).
+ *     Params:
+ *         IBus_t *ibus - The IBus object whose UART should be restarted
+ *     Returns:
+ *         void
+ */
+void IBusRestartUART(IBus_t *ibus)
+{
+    // Build the fresh module state in a local first. UARTInit() enables the RX
+    // interrupt before it returns, and the ISR still reaches the old struct
+    // through UARTModules[], so assigning directly would let an interrupt land
+    // in a half-copied UART_t (and push a byte into a torn CharQueue).
+    UART_t uart = UARTInit(
+        IBUS_UART_MODULE,
+        IBUS_UART_RX_RPIN,
+        IBUS_UART_TX_RPIN,
+        IBUS_UART_RX_PRIORITY,
+        IBUS_UART_TX_PRIORITY,
+        UART_BAUD_9600,
+        UART_PARITY_EVEN
+    );
+    SetUARTRXIE(uart.moduleIndex, 0);
+    ibus->uart = uart;
+    UARTAddModuleHandler(&ibus->uart);
+    // Drop any partial frame that was in flight when the module went away
+    ibus->rxBufferIdx = 0;
+    memset(ibus->rxBuffer, 0, IBUS_RX_BUFFER_SIZE);
+    SetUARTRXIE(ibus->uart.moduleIndex, 1);
+}
 
 /**
  * IBusInit()

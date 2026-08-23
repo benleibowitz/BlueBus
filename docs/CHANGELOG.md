@@ -7,7 +7,27 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
-## 1.4.35-bl4 — 2026-07-10 (current)
+## 1.4.35-bl5 — 2026-08-23 (current)
+Diagnosed **and verified in-car** this session; see `docs/BUGS.md` B13. Verification: with
+`PWROFF ON`, an ignition-off/on cycle produced a 183.8 s bus-silence gap (past the 61 s
+teardown threshold) and I-Bus RX **resumed** afterwards, followed by `BMBT Detected` / `Ign On`
+/ CDC re-registration. Zero `ERR_RTX`/`ERR_ABD`; `IBus TX Abandons: 0`. Pre-fix, that gap is
+permanent.
+- **FIX (B13)** The I-Bus UART is now **re-initialized when the transceiver powers back up**
+  (`IBusRestartUART()`, `lib/ibus.c`; called from `HandlerTimerPoweroff`, `handler.c`).
+  Previously, after 61 s of bus silence with `Auto-Power Off` on, `UARTDestroy()` unmapped the
+  peripheral pin select and **nothing ever re-mapped it** — the unit went permanently deaf on
+  the I-Bus until the PIC was reset. Because ignition state is learned from IKE frames, that
+  one defect also killed CD-changer registration (radio showed tape/FM only), the Bluetooth
+  auto-reconnect (gated on ignition), and the connectable re-arm — i.e. neither the car nor
+  the phone could re-establish audio. Symptom signature: `ERR_RTX[1..3]` → `ERR_ABD` with zero
+  RX on a live bus.
+- **IMP (B13)** Quiet-bus time is now measured from `max(rxLastStamp, ibusPowerOnStamp)` via a
+  new `HandlerContext_t.ibusPowerOnStamp`, so the timeout can't stay permanently satisfied
+  while the module is deaf by construction. Net effect: `IBUS_EN` cycling drops from 1 Hz
+  forever (with a dead UART) to ~1 s per 62 s (with a working one).
+
+## 1.4.35-bl4 — 2026-07-10
 Bench-verified via `VERSION` + `GET ERR`. B6 fixed but not verified in-car (skipped by choice).
 - **FIX (A6)** UART RX error flags no longer self-cancel (`rxError ^=` was XOR, so a repeated
   error before the flag was read cancelled its own bit) — `lib/uart.c`. Diagnostic-visibility

@@ -760,6 +760,7 @@ typedef struct IBus_t {
 } IBus_t;
 
 IBus_t IBusInit();
+void IBusRestartUART(IBus_t *);
 void IBusProcess(IBus_t *);
 void IBusSendCommand(IBus_t *, const uint8_t, const uint8_t, const uint8_t *, const size_t);
 void IBusSetInternalIgnitionStatus(IBus_t *, uint8_t);
