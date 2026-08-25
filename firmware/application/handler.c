@@ -94,7 +94,10 @@ void HandlerInit(BT_t *bt, IBus_t *ibus)
 /**
  * HandlerUICloseConnection()
  *     Description:
- *         Close the active connection and dissociate ourselves from it
+ *         Close the active connection and dissociate ourselves from it. Every
+ *         caller enables pairing mode immediately afterwards, and the reconnect
+ *         paths stand down on bt->discoverable, so nothing needs to be latched
+ *         here to keep us from reaching straight back out to the PDL.
  *     Params:
  *         void *ctx - The context provided at registration
  *         unsigned char *tmp - Any event data
@@ -104,9 +107,6 @@ void HandlerInit(BT_t *bt, IBus_t *ibus)
 void HandlerUICloseConnection(void *ctx, unsigned char *data)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
-    // Reconnects are suppressed by the bt->discoverable tests in the reconnect
-    // paths for as long as pairing mode is on -- every caller of this event
-    // enables pairing mode immediately afterwards
     // Reset the metadata so we don't display the wrong data
     BTClearMetadata(context->bt);
     // Clear the actively paired device

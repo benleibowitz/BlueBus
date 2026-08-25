@@ -447,9 +447,10 @@ void HandlerBTDeviceDisconnected(void *ctx, uint8_t *data)
         if (context->btStatus == HANDLER_BT_STATUS_CONNECTING) {
             return;
         }
+        // Defensive: the cursor is bounded by every writer, but clamp rather than
+        // abandon the attempt if it ever is not
         if (context->btSelectedDevice >= BT_MAX_PAIRINGS) {
             context->btSelectedDevice = 0;
-            return;
         }
         HandlerBTConnect(context);
     }
