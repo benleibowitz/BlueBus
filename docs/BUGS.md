@@ -1052,6 +1052,48 @@ gone or the wiring is open.
 
 ---
 
+### B14. [CONFIRMED-IN-CODE · 2026-08-24 · S2] Unchecked PDL index from EEPROM on ignition-on
+
+**Symptom (predicted):** out-of-bounds read, and a connect attempt against garbage, on the
+ignition-on transition. Could present as a hang, a trap, or a silent failure to link back on
+the first key cycle after pairing.
+
+**Evidence.** `handler/handler_ibus.c:988-991`:
+
+```c
+if (context->bt->pairedDevicesCount > 0) {
+    uint8_t lastDevice = ConfigGetSetting(CONFIG_SETTING_LAST_CONNECTED_DEVICE);
+    BTPairedDevice_t *dev = &context->bt->pairedDevices[lastDevice];
+    BTCommandConnect(context->bt, dev);
+}
+```
+
+`lastDevice` is used as an index into `pairedDevices[BT_MAX_PAIRINGS]` (**8** entries,
+`lib/bt/bt_common.h:67, 305`) with **no bounds check**. `ConfigGetSetting`
+(`lib/config.c:422-432`) validates only the *setting address*, never the *value* — it returns
+the raw EEPROM byte. An erased EEPROM byte reads `0xFF`, giving `pairedDevices[255]`, roughly
+`255 * sizeof(BTPairedDevice_t)` bytes past the array.
+
+**Reachability.** The guard is `pairedDevicesCount > 0`, which says nothing about
+`LAST_CONNECTED_DEVICE`. That setting is only written on a *fully* established link —
+`handler_bt.c:520-527` requires both `a2dpId != 0` and `avrcpId != 0`. So a unit that has
+paired but never completed an A2DP+AVRCP link (**exactly the B7/H1 failure mode**) can reach
+ignition-on with pairings present and the byte never initialised. EEPROM survives reflashing,
+so this is not cleared by an update.
+
+**Why it matters:** B7/H1 is the very condition that leaves the byte unwritten, so the two
+bugs are mutually reinforcing on the same unit.
+
+**Fix:** bound the value before use — `if (lastDevice >= context->bt->pairedDevicesCount)
+{ lastDevice = 0; }` — and consider having `ConfigGetSetting` callers that index arrays do the
+same. Note `upgrade.c:123`, `ui/cli.c:1044`, `ui/bmbt.c:3530` and
+`ui/menu/menu_singleline.c:340` all reset it to `0x00` on "clear pairings", so the poison value
+only survives on a unit that has never done that.
+
+**Found:** while designing the B8 fix (`docs/NEXT_B8_B10_B12.md`); not part of that diff.
+
+---
+
 ## Tier C — Recently "fixed" areas to re-verify (regression risk)
 
 These were addressed in 1.4.33 / recent commits; flagged for a confirming pass since the

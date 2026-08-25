@@ -54,13 +54,88 @@ re-arm `BTCommandSetConnectable(ON)` and re-trigger the scan — is *itself* gat
 `btSelectedDevice != NONE`. The one path that could clear the condition is disabled by the
 condition, which is why it persists for the rest of the ignition cycle.
 
-**Fix direction.** Fire `BT_EVENT_PAIRING_STATUS`/`BT_STATE_OFF` from the `PAIRING_OK` case
-too. More robustly: stop treating `NONE` as a *persistent* state — let the scan timer fall
-back to `CONFIG_SETTING_LAST_CONNECTED_DEVICE` rather than standing down.
-
 **Note it is a half-lockout, not a full one.** On an ordinary drop the BM83 emits `ACL_DISCO`
 (`bt_bm83.c:1007`), which fires `DEVICE_DISCONNECTED` (`:1015`) → `handler_bt.c:444` re-arms
 connectable ungated. So the *phone* can still initiate. B8 costs BlueBus's own initiative.
+There is also one ungated reconnect on the **ignition-on** transition
+(`handler/handler_ibus.c:988-991` connects to `CONFIG_SETTING_LAST_CONNECTED_DEVICE`
+regardless of the sentinel), so a latched unit still links back once per key cycle.
+
+---
+
+## B8 — agreed design (2026-08-24)
+
+### Root cause, restated
+
+`btSelectedDevice` is **not a user selection** — it is a 4-bit round-robin cursor over the PDL
+(`handler/handler_common.h:139`; incremented `handler_bt.c:190`/`:195`, wrapped to
+`0..pairedDevicesCount-1` at `:199`). The value `0xF` overloads that cursor with a second,
+unrelated meaning: *"suppress auto-reconnect."* **The overload is the bug.** A cursor is reset
+by ordinary operation; a suppression flag needs deliberate clearing, and only one of the four
+exits from pairing mode clears it.
+
+**All three `UI_EVENT_CLOSE_CONNECTION` call sites fire only on pairing-mode entry** —
+`ui/cd53.c:363`, `ui/mid.c:474`, `ui/bmbt.c:3517`. There is no "user explicitly disconnected"
+semantic anywhere in the tree. So the suppression the sentinel encodes is *exactly*
+"the user is pairing", and the codebase already tracks that as derived state: `bt->discoverable`.
+
+### The change
+
+Replace the three latched-sentinel gates with the derived pairing state:
+
+| Site | Today | Becomes |
+|---|---|---|
+| `handler_bt.c:445` | `btSelectedDevice != NONE` | `bt->discoverable == BT_STATE_OFF` |
+| `handler_bt.c:917` | `btSelectedDevice != NONE` | `bt->discoverable == BT_STATE_OFF` |
+| `handler_bt.c:943` | `btSelectedDevice != NONE` | `bt->discoverable == BT_STATE_OFF` |
+
+Then drop the sentinel writes at `handler.c:107` and `handler_bt.c:608`/`:610`, and retire
+`HANDLER_BT_SELECTED_DEVICE_NONE` (`handler_common.h:20`) entirely. `btSelectedDevice` goes
+back to being purely a cursor, always in `0..pairedDevicesCount-1`.
+
+This covers **all four** entrances at once — successful pairing, pairing error, pairing mode
+toggled off, and pairing timeout — because every one of them ends with `discoverable == OFF`.
+
+### Explicitly dropped from the earlier plan
+
+- **The `PAIRING_OK` event is no longer needed.** `PAIRING_OK` already sets
+  `bt->discoverable = BT_STATE_OFF` (`bt_bm83.c:896`), so suppression lifts on its own. Firing
+  `BT_EVENT_PAIRING_STATUS` from that case would be redundant. *Do not implement both halves —
+  the earlier "fix direction" above is superseded.*
+- **The `CONFIG_SETTING_LAST_CONNECTED_DEVICE` fallback is not needed either.** It existed to
+  give the scan timer something to try when the cursor was poisoned; with the cursor always
+  valid there is nothing to fall back from. Seeding the cursor from that setting at
+  `handler.c:40` is a *separate* preference improvement — keep it out of this diff.
+
+### Decisions made
+
+- **`HandlerBTPairingStatus` (`handler_bt.c:604-612`) is kept, trimmed to just
+  `TimerTriggerScheduledTask(context->deviceScanTimerId)` on the `OFF` branch.** The sentinel
+  writes go; the prompt retry after `PAIRING_NOK` stays. Without it the retry waits up to 5 s.
+- **No UI files are touched.** An earlier draft proposed reordering
+  `BTCommandSetDiscoverable(ON)` ahead of the `CLOSE_CONNECTION` trigger to avoid a race where
+  `ACL_DISCO` lands while `discoverable` is still `OFF`. **That race does not exist:** both
+  modules set `bt->discoverable` *synchronously at function entry*, before the command is even
+  sent (`bt_bm83.c:333`, `bt_bc127.c:334`). By the time the async `ACL_DISCO` is parsed,
+  `discoverable` is already `ON`.
+- **`:526` cannot persist a poison index.** `ConfigSetSetting(LAST_CONNECTED_DEVICE,
+  btSelectedDevice)` is safe because the cursor is wrapped at `:199` before every use. Worth
+  re-checking after the gate at `:445` is removed, since that gate is what keeps `0xF` away
+  from it today.
+
+### New failure mode this trades for (accepted)
+
+The gate now follows module state instead of a latch, so **if `bt->discoverable` ever sticks
+`ON`, the same lockout returns by a different route.** This is still strictly better than
+today: `BM83CommandPairingDisable` (`bt_bm83.c:349`) and `BC127CommandBtState`
+(`bt_bc127.c:334`) both set it `OFF` locally and immediately, so a user toggling Pairing Mode
+off always recovers — whereas today *nothing* short of a reboot does.
+
+### Verification
+
+Unchanged from the test plan below, plus one addition: after a **failed** pairing and after
+toggling Pairing Mode **off without pairing**, confirm link-back attempts resume. Those are
+the two entrances the superseded plan would have missed.
 
 ---
 
