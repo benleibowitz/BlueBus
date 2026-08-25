@@ -1,10 +1,83 @@
 # Handoff — B8 / B10 / B12: BT reconnect + device-identity bugs
 
-**Status 2026-08-23:** all three CONFIRMED-IN-CODE against `1.4.35-bl5` (the flashed build),
-none fixed. Second priority after `docs/NEXT_B7_H1.md`. Full entries in `docs/BUGS.md`; this
-is the consolidated implementation plan.
+**Status 2026-08-25: all three are FIXED IN THE TREE and NOT YET FLASHED.** The rest of this
+document is the design record for how they were fixed — read it only if a test fails or you
+need the reasoning. **If you are starting cold, do the section immediately below and nothing
+else.**
 
 Unit: Serial 8852, HW rev **2** (BM83), BMBT UI, **one** paired phone at PDL index 0.
+
+---
+
+## ▶ NEXT SESSION — flash `-bl6` and verify, then merge
+
+**Where the work is.** Branch `fix/b10-b12-device-identity-gate`, 6 commits, **not merged**.
+Builds clean (`-Werror`); version string is `1.4.35-bl6`. Nothing has ever run on hardware —
+every claim below is verified by inspection and compilation only.
+
+### 1. Build and flash
+
+Follow `docs/RELEASING.md` + the flashing gotchas in `CLAUDE.md`. Short version: if the app
+answers `VERSION` on the CLI, use the easy path — send `BOOTLOADER\r` at 8N1, close the port,
+then `.venv/bin/python utility/console_firmware_tool.py --firmware <hex> --start`. **Confirm
+the flash took by the `VERSION` string reading `1.4.35-bl6`** — the build date stays stale.
+
+### 2. Capture evidence BEFORE anything else
+
+```
+GET ERR          # capture first -- RESET BT destroys these counters
+GET BYTE 64      # EEPROM LAST_CONNECTED_DEVICE (see step 5)
+SET LOG BT ON    # persists to EEPROM, so arm it before the drive
+```
+
+### 3. Re-pair the phone, then run the three tests
+
+Ignition **on** — several BT paths early-return when the firmware thinks it is off. Re-pairing
+matters: under the old firmware the B8 sentinel only latched after a *successful* pairing, and
+any reboot masked it.
+
+| Test | Do this | Pass |
+|---|---|---|
+| **B12** | Connect the phone, turn phone Bluetooth **off**, look at the BlueBus header | Reads "No Device" (was: still showed the phone's name) |
+| **B10** | While disconnected: BMBT → Devices → tap the phone | A connection attempt appears in the log (was: silent no-op) |
+| **B8** | Connect, then turn phone Bluetooth **off for 2 minutes** and watch the log | Link-back attempts roughly every 5 s / per the 15 s `BT_CONNECTION_TIMEOUT_MS` backpressure (was: nothing at all) |
+
+Phone Bluetooth **off** is what makes B8 clean — anything in the log is BlueBus-initiated,
+with no iOS auto-reconnect to confuse it.
+
+### 4. Two extra checks this fix introduced
+
+- **Failed pairing, and Pairing Mode toggled off without pairing** → confirm link-back attempts
+  resume in both cases. These are entrances the superseded plan would have missed.
+- **⚠️ Pairing timeout — the one genuinely open question.** Enter Pairing Mode, walk away, let
+  it expire, and watch the log for `BT: Pairing Error`. **If that line does NOT appear**, the
+  BM83 stays silent on timeout, `bt->discoverable` sticks `ON`, and the reconnect gates stay
+  shut until the next ignition-off. The fix is then one line — clear `discoverable` in the
+  `LINK_STATE_STANDBY` case at `bt_bm83.c:1314`. See the correction under "The change" below.
+
+### 5. Check for the poisoned EEPROM byte (B14)
+
+`GET BYTE 64` reads `CONFIG_SETTING_LAST_CONNECTED_DEVICE`. **Expect `0x00`–`0x07`.** If it
+reads **`0x0F`** (or anything `>= 0x08`), the old B8 sentinel poisoned it — `handler_bt.c:527`
+persists the cursor and is not gated by the reconnect guard, so a latched `0xF` could be
+written on a phone-initiated connect. `handler_ibus.c:988-991` then indexes `pairedDevices[15]`
+on an 8-element array every ignition-on. Fix on the spot with `SET BYTE 64 00`, and note that
+`-bl6` removes the *source* but cannot clean a byte that is already wrong. The bounds check
+itself is **B14 in `docs/BUGS.md`, still unfixed.**
+
+### 6. On success
+
+Merge the branch to `master` with a message recording the in-car verification (see commit
+`94c045e` for the house style), update the `1.4.35-bl6` CHANGELOG entry to drop its "NOT yet
+flashed" line, and flip the B8/B10/B12 headings in `docs/BUGS.md` to `FIX VERIFIED IN CAR`.
+
+**Then the next work item is `docs/NEXT_B7_H1.md`** (AVRCP half-connection — the "car is
+silent" bug, and the highest-impact one left). Start with its half #2: key the CDC status sent
+to the RAD on **A2DP** rather than AVRCP-derived playback state. That needs no Microchip spec
+answer and turns a total failure into a degraded one. B12 being fixed is what makes B7
+diagnosable at all — the header is now a trustworthy signal.
+
+---
 
 ---
 

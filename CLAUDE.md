@@ -92,6 +92,11 @@ Output hex: `firmware/application/dist/application/production/application.produc
 - More read-only probes: `GET PWROFF`, `BT LIST` (PDL), `BT STATUS` (live BM83 link state —
   needs `SET LOG BT ON` to see the reply). Writes: `REBOOT` (PIC reset, `UtilsReset()`),
   `RESET BT` / `RESET IBUS` (zero the `GET ERR` breadcrumbs — **capture `GET ERR` first**).
+- **`GET BYTE <hex-addr>` reads any EEPROM setting byte, `SET BYTE <addr> <val>` writes one**
+  (`ui/cli.c:628`, `:814`) — both **absent from the `HELP` text**, so they're easy to miss.
+  Address range is `CONFIG_SETTING_START_ADDRESS..END_ADDRESS`; the map is in `lib/config.h`
+  (e.g. `0x64` = `LAST_CONNECTED_DEVICE`). This is the only way to inspect or repair a
+  corrupted setting without reflashing — and EEPROM survives a flash, so a bad byte persists.
 - `SET LOG <BT|IBUS|SYS|UI> ON` persists to EEPROM, so arm it before a drive and it survives
   power cycles. `GET I2S` **always** fails on HW rev 2 (`WM88XXInit()` is gated to
   `BOARD_VERSION_ONE`, `main.c:112-114`; no WM8804 fitted) — `DeviceID: 0000` is expected.

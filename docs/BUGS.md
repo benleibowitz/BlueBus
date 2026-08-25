@@ -697,7 +697,7 @@ patchiness returns; if it does, check `BM83 Max Link DB` in `GET ERR` before doi
 
 ---
 
-### B8. [CONFIRMED-IN-CODE · 2026-08-23 · S2] Auto-reconnect machinery is permanently disarmed by a *successful* pairing (`btSelectedDevice` stuck at `NONE`)
+### B8. [FIXED IN TREE (1.4.35-bl6) · NOT YET FLASHED · 2026-08-25 · S2] Auto-reconnect machinery is permanently disarmed by a *successful* pairing (`btSelectedDevice` stuck at `NONE`)
 
 **Symptom (user report, 2026-08-23):** every so often Bluetooth drops (or fails to connect)
 and nothing recovers it short of clearing pairings + restarting BT on the iPhone + re-pairing
@@ -795,7 +795,7 @@ in the car. Fix alongside B8 — one-line: pass `&state` like the BTM-status pat
 
 ---
 
-### B10. [CONFIRMED-IN-CODE · 2026-08-23 · S3] BMBT "select a device" is a no-op when only one phone is paired
+### B10. [FIXED IN TREE (1.4.35-bl6) · NOT YET FLASHED · 2026-08-25 · S3] BMBT "select a device" is a no-op when only one phone is paired
 
 `ui/bmbt.c:3541` only raises `UI_EVENT_INITIATE_CONNECTION` when
 `context->bt->activeDevice.deviceIndex != selectedDeviceId`. On disconnect,
@@ -897,7 +897,7 @@ the freed slot. Removing the unregister call eliminates this for free.
 
 ---
 
-### B12. [CONFIRMED-IN-CODE · 2026-08-23 · S3] BMBT header claims a connected device whenever device 0 has a name — connection state is never checked
+### B12. [FIXED IN TREE (1.4.35-bl6) · NOT YET FLASHED · 2026-08-25 · S3] BMBT header claims a connected device whenever device 0 has a name — connection state is never checked
 
 **This is why the user's screen said "connected to Ben's iPhone" while the phone disagreed.**
 It is a display defect, **not** evidence of stale connection state in RAM — do not use that
