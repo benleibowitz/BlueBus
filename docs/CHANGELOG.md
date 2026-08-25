@@ -7,7 +7,31 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
-## 1.4.35-bl5 — 2026-08-23 (current)
+## 1.4.35-bl6 — 2026-08-24 (built, NOT yet flashed)
+BT reconnect + device-identity cluster: B8, B10 and B12. All three were CONFIRMED-IN-CODE and
+are fixed **by inspection only** — nothing in this build has run on hardware yet. See
+`docs/NEXT_B8_B10_B12.md` for the bench test plan (re-pair the phone first; a reboot masked B8
+under the old scheme).
+- **FIX (B8)** Auto-reconnect is no longer disarmed by pairing. `btSelectedDevice` is a 4-bit
+  round-robin PDL cursor, and the `0xF` sentinel overloaded it with "suppress reconnect" —
+  a flag that only one of four exits from pairing mode ever cleared, so a *successful* pairing
+  left BlueBus unable to initiate any reconnect until the next reboot. The three guards
+  (`handler/handler_bt.c:445`, `:917`, `:943`) now test `bt->discoverable == BT_STATE_OFF`,
+  which is derived state that every exit from pairing clears. `HANDLER_BT_SELECTED_DEVICE_NONE`
+  is retired; the cursor is now always a valid index.
+- **FIX (B12)** The BMBT header no longer claims a connected device after a drop. It printed
+  `pairedDevices[activeDevice.deviceIndex].deviceName` whenever the name was non-empty, and
+  `BTClearActiveDevice()` zeroes `deviceIndex` — so a cleared record read as "paired device 0".
+  Display and selection sites now gate on the new `BTHasActiveDevice()`.
+- **FIX (B10)** The Devices-menu tap works again with one paired phone. The guard
+  `activeDevice.deviceIndex != selectedDeviceId` was `0 != 0` after a disconnect, silently
+  swallowing the tap. Fixed in both `ui/bmbt.c` and `ui/menu/menu_singleline.c`.
+- **Known-unfixed, tracked:** a BM83 `POWER_OFF` still leaves a stale name in the header (no
+  `BTClearActiveDevice` on that path), and `docs/BUGS.md` **B14** — `handler_ibus.c:988-991`
+  indexes the PDL with an unbounded EEPROM byte. Note B8 could *write* `0x0F` into that byte,
+  so a unit upgraded from `-bl5` may already hold a poison value.
+
+## 1.4.35-bl5 — 2026-08-23
 Diagnosed **and verified in-car** this session; see `docs/BUGS.md` B13. Verification: with
 `PWROFF ON`, an ignition-off/on cycle produced a 183.8 s bus-silence gap (past the 61 s
 teardown threshold) and I-Bus RX **resumed** afterwards, followed by `BMBT Detected` / `Ign On`

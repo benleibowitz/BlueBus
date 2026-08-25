@@ -1084,6 +1084,16 @@ so this is not cleared by an update.
 **Why it matters:** B7/H1 is the very condition that leaves the byte unwritten, so the two
 bugs are mutually reinforcing on the same unit.
 
+**⚠️ B8 actively poisoned this value (pre-`-bl6`).** `handler_bt.c:527` persists
+`context->btSelectedDevice` into `LAST_CONNECTED_DEVICE`, and that write is **not** gated by
+the reconnect guard at `:445`. So under the old sentinel scheme: pairing succeeds → cursor
+latches at `0xF` → the *phone* initiates a connection → both `a2dpId` and `avrcpId` come up →
+`0x0F` is written to EEPROM. The next ignition-on then reads `pairedDevices[15]` on an
+8-element array. **The B8 fix removes this source (the cursor can no longer hold `0xF`), but it
+does not clean an already-poisoned EEPROM byte** — a unit that has been running the latched
+firmware may hold `0x0F` right now, and EEPROM survives reflashing. Worth reading off the
+bench before assuming the fix is sufficient; B14's bounds check is still required.
+
 **Fix:** bound the value before use — `if (lastDevice >= context->bt->pairedDevicesCount)
 { lastDevice = 0; }` — and consider having `ConfigGetSetting` callers that index arrays do the
 same. Note `upgrade.c:123`, `ui/cli.c:1044`, `ui/bmbt.c:3530` and

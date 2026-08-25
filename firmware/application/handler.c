@@ -104,7 +104,9 @@ void HandlerInit(BT_t *bt, IBus_t *ibus)
 void HandlerUICloseConnection(void *ctx, unsigned char *data)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
-    context->btSelectedDevice = HANDLER_BT_SELECTED_DEVICE_NONE;
+    // Reconnects are suppressed by the bt->discoverable tests in the reconnect
+    // paths for as long as pairing mode is on -- every caller of this event
+    // enables pairing mode immediately afterwards
     // Reset the metadata so we don't display the wrong data
     BTClearMetadata(context->bt);
     // Clear the actively paired device
