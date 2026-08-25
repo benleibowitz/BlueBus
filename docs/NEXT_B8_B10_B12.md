@@ -41,6 +41,19 @@ parks `btSelectedDevice` at `HANDLER_BT_SELECTED_DEVICE_NONE` (`0xF`,
 `UI_EVENT_CLOSE_CONNECTION` when Pairing Mode is switched on with a device connected
 (`ui/bmbt.c:3515-3517`), also parks it at `NONE`. Any fix must cover both.
 
+**Third entrance (found 2026-08-24):** toggling Pairing Mode *off* again without pairing.
+`ui/bmbt.c:3509-3511` only calls `BTCommandSetDiscoverable(OFF)`, and
+`BM83ProcessEventBTMStatus` has **no** pairing-off/timeout case — the only pairing cases are
+`PAIRING_ON` (`bt_bm83.c:879`), `PAIRING_OK` (`:894`) and `PAIRING_NOK` (`:902`). So no
+`BT_EVENT_PAIRING_STATUS`/`OFF` ever fires and the sentinel stays latched until reboot.
+Fix direction #1 below (fire the event from `PAIRING_OK`) does **not** cover this entrance —
+only the scan-timer fallback does. Same for a `PAIRING_ON` that simply times out.
+
+**The latch cannot self-rescue.** `handler_bt.c:916-917` — the `STANDBY_ON` branch that would
+re-arm `BTCommandSetConnectable(ON)` and re-trigger the scan — is *itself* gated on
+`btSelectedDevice != NONE`. The one path that could clear the condition is disabled by the
+condition, which is why it persists for the rest of the ignition cycle.
+
 **Fix direction.** Fire `BT_EVENT_PAIRING_STATUS`/`BT_STATE_OFF` from the `PAIRING_OK` case
 too. More robustly: stop treating `NONE` as a *persistent* state — let the scan timer fall
 back to `CONFIG_SETTING_LAST_CONNECTED_DEVICE` rather than standing down.
@@ -91,6 +104,34 @@ Caveat worth checking on hardware: `activeDevice.status` is only ever set to
 `BT_DEVICE_STATUS_CONNECTED` at `bt_bm83.c:1030` (`ACL_CONN`) and `bt_bc127.c:1648, 1912`.
 Confirm it is actually set in the ordinary BM83 connect flow before relying on it as the gate
 — if `ACL_CONN` doesn't always arrive, gate on `a2dpId != 0` instead.
+
+**Update 2026-08-24 — half of that caveat is now closed from code:**
+- **Clear side: confirmed good.** `BM83_DATA_BTM_STATUS_ACL_DISCO` (`bt_bm83.c:1007`) calls
+  `BTClearActiveDevice(bt)` at `:1010`, which `memset`s the whole `BTConnection_t` — so
+  `status`, `a2dpId` and `deviceIndex` all fall together on a disconnect. A status gate
+  cannot produce a false *positive*.
+- **Set side: one concrete suspect remains.** `BM83_DATA_BTM_STATUS_LINK_BACK_ACL`
+  (`:1038-1041`) sets `bt->status = BT_STATUS_CONNECTED` but **not**
+  `activeDevice.status`. If an auto-reconnect can complete via link-back without a following
+  `ACL_CONN` (`:1028`), a pure status gate would show "No Device" on a genuinely connected
+  phone. Not yet observed — watch for it on the bench.
+  An `|| a2dpId != 0` clause was written and then **dropped**: in that stale state
+  `HandlerTimerBTScanDevices` (`handler_bt.c:942`) is blocked by
+  `bt->status == BT_STATUS_DISCONNECTED` anyway, so a correct header would not make the tap
+  work, and the clause was unvetted on BC127. The gate is therefore `status == CONNECTED`
+  as originally prescribed, behind one helper (`BTHasActiveDevice`, `lib/bt/bt_common.c`) so
+  the bench can retune it in one line if link-back really does skip `ACL_CONN`.
+- **Residual B12 hole, not fixed.** `BM83_DATA_BTM_STATUS_POWER_OFF` (`bt_bm83.c:873-877`)
+  sets `bt->status = BT_STATUS_OFF` but never calls `BTClearActiveDevice`, so
+  `activeDevice.status` stays `CONNECTED`. The B12 test below (phone Bluetooth off →
+  `ACL_DISCO`) is fixed; a BM83 **power-off** still leaves a stale name in the header.
+
+**Mid-connect wrinkle for the selection sites.** `BTCommandConnect` (`lib/bt.c:188-189`)
+calls `BTClearActiveDevice()` and *then* sets `deviceIndex`, so during CONNECTING the index is
+valid while the status is not `CONNECTED`. That is correct for the header (shows "No Device"
+mid-connect), but it means a gated `bmbt.c:3541` will re-fire `UI_EVENT_INITIATE_CONNECTION`
+if the user taps the device again mid-connect. Confirm the 15 s `BT_CONNECTION_TIMEOUT_MS`
+backpressure absorbs the repeat; not a blocker.
 
 ---
 
