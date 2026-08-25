@@ -93,8 +93,32 @@ Then drop the sentinel writes at `handler.c:107` and `handler_bt.c:608`/`:610`, 
 `HANDLER_BT_SELECTED_DEVICE_NONE` (`handler_common.h:20`) entirely. `btSelectedDevice` goes
 back to being purely a cursor, always in `0..pairedDevicesCount-1`.
 
-This covers **all four** entrances at once — successful pairing, pairing error, pairing mode
-toggled off, and pairing timeout — because every one of them ends with `discoverable == OFF`.
+This covers three of the four entrances outright — successful pairing (`bt_bm83.c:896`),
+pairing error (`:904`) and pairing mode toggled off (`:349`) all end with
+`discoverable == OFF`.
+
+**⚠️ Correction 2026-08-25 — the pairing *timeout* entrance is NOT verifiably closed.** An
+earlier revision of this section claimed all four; that was wrong and is retracted. There is no
+BM83 status for pairing-off/timeout: the BTM status space has only `PAIRING_ON` (`0x01`),
+`PAIRING_OK` (`0x03`) and `PAIRING_NOK` (`0x04`) (`bt_bm83.h:227-230`), and on the link-status
+side `BM83ProcessEventReadLinkStatus` sets `discoverable = ON` for
+`LINK_STATE_PAIRING_ON` (`:1312`) and `= OFF` only for the **connected** states (`:1330`) —
+`LINK_STATE_STANDBY` (`:1314-1324`) leaves it untouched. So if pairing mode expires and the
+module drops back to standby *without* emitting `PAIRING_NOK`, `bt->discoverable` stays `ON`
+and the new gates stay shut. **Whether the BM83 emits `PAIRING_NOK` on timeout is a module
+behaviour question — not answerable from this tree, do not guess.** Confirm on the bench:
+enter Pairing Mode, walk away, and watch for `BT: Pairing Error` in the log.
+
+Two things keep this from being serious, and neither existed before:
+- **It is not a regression.** The old sentinel latched on that same timeout and cleared only on
+  a reboot or a device tap (`handler.c:132`).
+- **It self-heals every key cycle.** `handler/handler_ibus.c:887-888` forces
+  `BTCommandSetDiscoverable(OFF)` on ignition-off whenever `discoverable == ON`, and a user
+  toggling Pairing Mode off clears it immediately. The old latch survived both.
+
+If the bench shows the BM83 stays silent on timeout, the fix is a local one: clear
+`discoverable` in the `LINK_STATE_STANDBY` case at `bt_bm83.c:1314`, which is where the module
+tells us pairing is over.
 
 ### Explicitly dropped from the earlier plan
 

@@ -17,8 +17,12 @@ under the old scheme).
   a flag that only one of four exits from pairing mode ever cleared, so a *successful* pairing
   left BlueBus unable to initiate any reconnect until the next reboot. The three guards
   (`handler/handler_bt.c:445`, `:917`, `:943`) now test `bt->discoverable == BT_STATE_OFF`,
-  which is derived state that every exit from pairing clears. `HANDLER_BT_SELECTED_DEVICE_NONE`
-  is retired; the cursor is now always a valid index.
+  which is derived state. `HANDLER_BT_SELECTED_DEVICE_NONE` is retired; the cursor is now
+  always a valid index. Covers pairing success, pairing error and pairing-mode-off. **A pairing
+  *timeout* is not verifiably covered** — the BM83 may not emit `PAIRING_NOK`, and
+  `LINK_STATE_STANDBY` does not clear `discoverable` (`bt_bm83.c:1314`). Not a regression (the
+  old sentinel latched there too) and it now self-clears on ignition-off
+  (`handler_ibus.c:887`); confirm on the bench. See `docs/NEXT_B8_B10_B12.md`.
 - **FIX (B12)** The BMBT header no longer claims a connected device after a drop. It printed
   `pairedDevices[activeDevice.deviceIndex].deviceName` whenever the name was non-empty, and
   `BTClearActiveDevice()` zeroes `deviceIndex` — so a cleared record read as "paired device 0".
