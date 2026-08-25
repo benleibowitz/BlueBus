@@ -334,6 +334,7 @@ void BTClearActiveDevice(BT_t *);
 void BTClearMetadata(BT_t *);
 void BTClearPairedDevices(BT_t *);
 BTConnection_t BTConnectionInit();
+uint8_t BTHasActiveDevice(BT_t *);
 void BTPairedDeviceClearRecords(void);
 uint8_t BTPairedDeviceFind(BT_t *, uint8_t *);
 void BTPairedDeviceInit(BT_t *, uint8_t *, uint8_t);

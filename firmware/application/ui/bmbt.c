@@ -727,7 +727,7 @@ static void BMBTHeaderWrite(BMBTContext_t *context)
         BMBTMainAreaRefresh(context);
     }
     BTPairedDevice_t *dev = &context->bt->pairedDevices[context->bt->activeDevice.deviceIndex];
-    if (strlen(dev->deviceName) > 0) {
+    if (BTHasActiveDevice(context->bt) == 1 && strlen(dev->deviceName) > 0) {
         BMBTHeaderWriteDeviceName(context, dev->deviceName);
     } else {
         BMBTHeaderWriteDeviceName(context, LocaleGetText(LOCALE_STRING_NO_DEVICE));
@@ -1052,8 +1052,10 @@ static void BMBTMenuDeviceSelection(BMBTContext_t *context)
         memcpy(deviceName, dev->deviceName, 14);
         deviceName[14] = '\0';
         // Add a space and asterisks to the end of the device name
-        // if it's the currently selected device
-        if (idx == context->bt->activeDevice.deviceIndex) {
+        // if it's the currently connected device
+        if (BTHasActiveDevice(context->bt) == 1 &&
+            idx == context->bt->activeDevice.deviceIndex
+        ) {
             deviceName[12] = 0x20;
             deviceName[13] = 0x2A;
         }
@@ -3538,7 +3540,12 @@ void BMBTIBusMenuSelect(void *ctx, uint8_t *pkt)
                 if (selectedDeviceId >= context->bt->pairedDevicesCount) {
                     return;
                 }
-                if (context->bt->activeDevice.deviceIndex != selectedDeviceId) {
+                // Only suppress the connection request when we are actually
+                // connected to the device that was tapped -- a cleared active
+                // device reports index zero, which used to swallow the tap
+                if (BTHasActiveDevice(context->bt) == 0 ||
+                    context->bt->activeDevice.deviceIndex != selectedDeviceId
+                ) {
                     // Trigger device selection event
                     EventTriggerCallback(
                         UI_EVENT_INITIATE_CONNECTION,

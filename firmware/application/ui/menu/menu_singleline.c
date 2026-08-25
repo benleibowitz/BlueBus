@@ -1333,8 +1333,10 @@ void MenuSingleLineDevices(
     char text[BT_DEVICE_NAME_LEN + 3] = {0};
     UtilsStrncpy(text, dev->deviceName, BT_DEVICE_NAME_LEN);
     // Add a space and asterisks to the end of the device name
-    // if it's the currently selected device
-    if (context->btDeviceIndex == context->bt->activeDevice.deviceIndex) {
+    // if it's the currently connected device
+    if (BTHasActiveDevice(context->bt) == 1 &&
+        context->btDeviceIndex == context->bt->activeDevice.deviceIndex
+    ) {
         uint8_t startIdx = strlen(text);
         text[startIdx++] = 0x20;
         text[startIdx++] = 0x2A;
@@ -1349,8 +1351,12 @@ void MenuSingleLineDevices(
 
 void MenuSingleLineDevicesConnect(MenuSingleLineContext_t *context) {
     if (context->bt->pairedDevicesCount > 0) {
-        // Connect to device
-        if (context->btDeviceIndex != context->bt->activeDevice.deviceIndex) {
+        // Connect to device. Only suppress the request when we are actually
+        // connected to the selected device -- a cleared active device reports
+        // index zero, which used to swallow the selection
+        if (BTHasActiveDevice(context->bt) == 0 ||
+            context->btDeviceIndex != context->bt->activeDevice.deviceIndex
+        ) {
             // Trigger device selection event
             EventTriggerCallback(
                 UI_EVENT_INITIATE_CONNECTION,
