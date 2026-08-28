@@ -48,6 +48,8 @@ void HandlerInit(BT_t *bt, IBus_t *ibus)
     Context.telStatus = IBUS_TEL_STATUS_NONE;
     Context.telOnStatus = HANDLER_TEL_OFF;
     Context.btBootState = HANDLER_BT_BOOT_OK;
+    Context.btAvrcpRecoveries = 0;
+    Context.btAvrcpHalfLinkStamp = 0;
     memset(&Context.gmState, 0, sizeof(HandlerBodyModuleStatus_t));
     memset(&Context.lmState, 0, sizeof(HandlerLightControlStatus_t));
     Context.powerStatus = HANDLER_POWER_ON;

@@ -564,7 +564,7 @@ note) cross-referencing this entry.
 
 ---
 
-### B7. [HYPOTHESIS (mechanism) + CONFIRMED-IN-CODE (blind spots) · 2026-07-09 · S2] All media transport dead after car start; survives ignition cycles; only clear-pairings + re-pair fixes it
+### B7. [RECOVERY SHIPPED IN 1.4.35-bl7 · NOT YET VERIFIED ON HARDWARE · 2026-08-28 · S2] All media transport dead after car start; survives ignition cycles; only clear-pairings + re-pair fixes it
 
 **Symptom (user-reported, 2026-07-09):** on starting the car, play/pause and prev/next were
 dead **everywhere** — both the CarPlay and BlueBus displays, every press including the first.
@@ -694,6 +694,43 @@ patchiness returns; if it does, check `BM83 Max Link DB` in `GET ERR` before doi
 - Recovery: if `a2dpId != 0 && avrcpId == 0` persists >N seconds, re-drive the connection
   (implement the empty `HandlerTimerBTBM83AVRCPPlaybackState` stub, cf. D2); and/or reset the
   BM83 across long ignition-off periods so stale module state can't persist for days.
+
+**RECOVERY WATCHDOG SHIPPED IN `1.4.35-bl7` (2026-08-28) — NOT YET VERIFIED ON HARDWARE.**
+
+`HandlerTimerBTBM83AVRCPWatchdog` (`handler/handler_bt.c`, replacing the dead
+`HandlerTimerBTBM83AVRCPPlaybackState` stub) runs every 1 s on BM83 units only. When
+`a2dpId != 0 && avrcpId == 0` persists for `HANDLER_BT_AVRCP_HALF_LINK_TIMEOUT` (15 s) it
+clears the active device and issues `BTCommandDisconnect`; the existing scan timer then
+reconnects via the normal link-back path (`BT_CONNECTION_TIMEOUT_MS` supplies the
+backpressure). Stand-downs: ignition off, `btStatus == HANDLER_BT_STATUS_CONNECTING`,
+`discoverable == BT_STATE_ON`, and any active call or open SCO channel. Capped at
+`HANDLER_BT_AVRCP_MAX_RECOVERIES` (2) **per ignition cycle** so a device that simply never
+opens AVRCP degrades to "audio plays, buttons dead" instead of looping the link forever; the
+budget is restored whenever AVRCP comes up or the ignition goes off. New EEPROM breadcrumb
+`0xA9` (`CONFIG_INFO_BT_AVRCP_RECOVERY_COUNTER`), shown as `BM83 AVRCP Recoveries` in
+`GET ERR` and zeroed by `RESET BT`.
+
+**Two claims in the 2026-08-23 notes above were wrong — corrected 2026-08-28:**
+
+1. **"BlueBus reported CDC status `39 00 82` … so the radio stayed silent."** There is no
+   AVRCP→CDC coupling to break. `cdChangerFunction` is written in exactly three places —
+   `lib/ibus.c:99` (init), `lib/ibus.c:826-833` (verbatim echo of the RAD's own
+   `IBUS_COMMAND_CDC_REQUEST` DB1), and `ui/cli.c:916/925` (manual override) — and both
+   senders of `IBusCommandCDCStatus` (`handler_ibus.c:224`, `:554`, the only two callers)
+   derive `status`/`function` from it plus the requested command. The lone `playbackStatus`
+   reference in `handler_ibus.c:463` is *outbound* (whether to send `BTCommandPause`). The
+   captured `39 00 82` frame (`0x82` = `IBUS_CDC_FUNC_NOT_PLAYING + 0x80`) was ordinary boot
+   state before the RAD had selected the CDC. **The real silence chain is:** RAD sends
+   `START_PLAYING` → we correctly answer `STAT_PLAYING`/`FUNC_PLAYING` and the radio unmutes →
+   `BTCommandPlay` → `BM83CommandMusicControl` is NAKed (`04 -> 01`) → the phone never starts
+   streaming → silence on an already-unmuted input.
+2. **"the intended watchdog … its timer is `avrcpRegisterStatusNotifierTimerId`."** That timer
+   id belongs to `HandlerTimerBTBM83AVRCPManager` (`handler_bt.c:153-157`).
+   `HandlerTimerBTBM83AVRCPPlaybackState` was never registered with the timer subsystem and had
+   no prototype in `handler_bt.h` — it was unreachable dead code, not a stub that ran and did
+   nothing. Its docstring's "ensure that autoplay is run correctly" is already handled at
+   `handler_bt.c:515-521` (`CONFIG_SETTING_AUTOPLAY`); the unused `btAutoplay` context bitfield
+   is a separate dead field, not a second bug.
 
 ---
 

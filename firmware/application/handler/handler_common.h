@@ -26,6 +26,10 @@
 #define HANDLER_CDC_SEEK_MODE_REV 2
 #define HANDLER_CDC_STATUS_TIMEOUT 20000
 #define HANDLER_DEVICE_MAX_RECONN 1
+// How long A2DP may stay up with AVRCP down before we re-drive the link,
+// and how many times we may do so per ignition cycle (BUGS.md B7)
+#define HANDLER_BT_AVRCP_HALF_LINK_TIMEOUT 15000
+#define HANDLER_BT_AVRCP_MAX_RECOVERIES 2
 #define HANDLER_IBUS_MODULE_PING_STATE_OFF 0
 #define HANDLER_IBUS_MODULE_PING_STATE_READY 1
 #define HANDLER_IBUS_MODULE_PING_STATE_IKE 2
@@ -55,6 +59,7 @@
 #define HANDLER_LCM_IO_TIMEOUT 15000
 #define HANDLER_INT_LIGHTING_STATE 1000
 #define HANDLER_INT_BT_AVRCP_UPDATER 1000
+#define HANDLER_INT_BT_AVRCP_WATCHDOG 1000
 #define HANDLER_INT_BT_AVRCP_UPDATER_METADATA 250
 #define HANDLER_INT_PROFILE_ERROR 2500
 #define HANDLER_INT_POWEROFF 1000
@@ -146,6 +151,7 @@ typedef struct HandlerContext_t {
     uint8_t btStartupIsRun: 1;
     uint8_t btBootState: 2;
     uint8_t btAutoplay: 1;
+    uint8_t btAvrcpRecoveries: 2;
     uint8_t ibusModulePingState: 4;
     uint8_t mflButtonStatus: 1;
     uint8_t seekMode: 2;
@@ -166,7 +172,9 @@ typedef struct HandlerContext_t {
     uint8_t tcuStateChangeTimerId;
     uint8_t lightingStateTimerId;
     uint8_t avrcpRegisterStatusNotifierTimerId;
+    uint8_t avrcpWatchdogTimerId;
     uint8_t bm83PowerStateTimerId;
+    uint32_t btAvrcpHalfLinkStamp;
     uint32_t ibusPowerOnStamp;
     uint32_t cdChangerLastPoll;
     uint32_t cdChangerLastStatus;

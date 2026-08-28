@@ -7,6 +7,21 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
+## 1.4.40-bl8 — built 2026-08-28, NOT YET FLASHED, NOT YET BUILT-VERIFIED IN CAR
+B7/H1 AVRCP half-connection recovery. Rebased onto the 1.4.40 sync; it was written against
+1.4.35 and originally called itself `-bl7`, which the upstream sync has since taken — hence
+`-bl8`. **Nothing in this entry has been run in the car.**
+
+`HandlerTimerBTBM83AVRCPWatchdog` (BM83 only, 1 s tick) replaces the dead
+`HandlerTimerBTBM83AVRCPPlaybackState` — which was never registered with the timer subsystem
+and had no prototype, i.e. unreachable code, not a stub that ran. When A2DP is up with AVRCP
+down for 15 s it clears the active device and disconnects; the scan timer then reconnects.
+Capped at 2 recoveries per ignition cycle, and it stands down for pairing mode, an in-flight
+connection, ignition off, and any active call or open SCO. New EEPROM breadcrumb `0xA9`
+surfaced as `BM83 AVRCP Recoveries` in `GET ERR`, cleared by `RESET BT`.
+
+Open items for whoever picks this up are in `docs/NEXT_B7_H1.md` — read it before flashing.
+
 ## 1.4.40-bl7 — flashed 2026-08-28 (current)
 Flashed as a single step rather than incrementally, so a regression here spans five
 subsystems — revert candidates are the individual cherry-picks, listed below.

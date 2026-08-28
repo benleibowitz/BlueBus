@@ -682,6 +682,10 @@ void CLIProcess()
                             "BM83 Max Link DB: %u\r\n",
                             ConfigGetInfoByte(CONFIG_INFO_BT_MAX_LINK_DB)
                         );
+                        CLIWrite(
+                            "BM83 AVRCP Recoveries: %u\r\n",
+                            ConfigGetInfoByte(CONFIG_INFO_BT_AVRCP_RECOVERY_COUNTER)
+                        );
                     }
                     CLIWrite(
                         "IBus TX Overflows: %u\r\n",
@@ -775,6 +779,7 @@ void CLIProcess()
                     ConfigSetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_CMD, 0);
                     ConfigSetInfoByte(CONFIG_INFO_BT_CMD_NAK_LAST_STATUS, 0);
                     ConfigSetInfoByte(CONFIG_INFO_BT_MAX_LINK_DB, 0);
+                    ConfigSetInfoByte(CONFIG_INFO_BT_AVRCP_RECOVERY_COUNTER, 0);
                 } else if (UtilsStricmp(msgBuf[1], "IBUS") == 0) {
                     ConfigSetInfoByte(CONFIG_INFO_IBUS_TX_OVERFLOW_COUNTER, 0);
                     ConfigSetInfoByte(CONFIG_INFO_IBUS_TX_ABANDON_COUNTER, 0);

@@ -155,6 +155,11 @@ void HandlerBTInit(HandlerContext_t *context)
             context,
             HANDLER_INT_BT_AVRCP_UPDATER
         );
+        context->avrcpWatchdogTimerId = TimerRegisterScheduledTask(
+            &HandlerTimerBTBM83AVRCPWatchdog,
+            context,
+            HANDLER_INT_BT_AVRCP_WATCHDOG
+        );
         context->bm83PowerStateTimerId = TimerRegisterScheduledTask(
             &HandlerTimerBTBM83ManagePowerState,
             context,
@@ -1164,20 +1169,73 @@ void HandlerTimerBTBM83AVRCPManager(void *ctx)
 
 
 /**
- * HandlerTimerBTBM83AVRCPPlaybackState()
+ * HandlerTimerBTBM83AVRCPWatchdog()
  *     Description:
- *         Request the current playback status and ensure that autplay is run
- *         correctly
+ *         Recover from a half-open link where A2DP is up but AVRCP never
+ *         opened. In that state the BM83 NAKs every Music_Control we send, so
+ *         transport is dead and — with autoplay on — the phone never starts
+ *         streaming at all, leaving the car silent on an unmuted input. No
+ *         other path notices: the "half-connected" guard in HandlerBTConnect()
+ *         only fires when all three profiles are down, and the scan timer
+ *         stands down entirely once bt->status is CONNECTED. See BUGS.md B7.
  *     Params:
  *         void *ctx - The context provided at registration
  *     Returns:
  *         void
  */
-void HandlerTimerBTBM83AVRCPPlaybackState(void *ctx)
+void HandlerTimerBTBM83AVRCPWatchdog(void *ctx)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
-    if (context->bt->activeDevice.avrcpId != 0) {
+    // Every ignition cycle gets a fresh recovery budget
+    if (context->ibus->ignitionStatus == IBUS_IGNITION_OFF) {
+        context->btAvrcpHalfLinkStamp = 0;
+        context->btAvrcpRecoveries = 0;
+        return;
     }
+    if (context->bt->activeDevice.avrcpId != 0) {
+        // Healthy link - clear the timer and restore the budget
+        context->btAvrcpHalfLinkStamp = 0;
+        context->btAvrcpRecoveries = 0;
+        return;
+    }
+    if (context->bt->activeDevice.a2dpId == 0) {
+        // Nothing half-open. A fully closed link belongs to the scan timer
+        context->btAvrcpHalfLinkStamp = 0;
+        return;
+    }
+    // Never fight a connection attempt, pairing mode, or an active call
+    if (
+        context->btStatus == HANDLER_BT_STATUS_CONNECTING ||
+        context->bt->discoverable == BT_STATE_ON ||
+        context->bt->callStatus != BT_CALL_INACTIVE ||
+        context->bt->scoStatus == BT_CALL_SCO_OPEN
+    ) {
+        context->btAvrcpHalfLinkStamp = 0;
+        return;
+    }
+    uint32_t now = TimerGetMillis();
+    if (context->btAvrcpHalfLinkStamp == 0) {
+        // Debounce: AVRCP routinely lags A2DP by a second or two on iOS
+        context->btAvrcpHalfLinkStamp = now;
+        return;
+    }
+    if ((now - context->btAvrcpHalfLinkStamp) < HANDLER_BT_AVRCP_HALF_LINK_TIMEOUT) {
+        return;
+    }
+    context->btAvrcpHalfLinkStamp = 0;
+    // Some devices simply never open AVRCP. Cap the retries so we degrade to
+    // "audio plays, buttons dead" rather than looping the link forever
+    if (context->btAvrcpRecoveries >= HANDLER_BT_AVRCP_MAX_RECOVERIES) {
+        return;
+    }
+    context->btAvrcpRecoveries++;
+    ConfigSetInfoCounterIncrement(CONFIG_INFO_BT_AVRCP_RECOVERY_COUNTER);
+    LogWarning("BT: AVRCP down with A2DP up - re-driving the link");
+    // Reset the metadata so we do not display the wrong data
+    BTClearMetadata(context->bt);
+    // Clear the actively paired device
+    BTClearActiveDevice(context->bt);
+    BTCommandDisconnect(context->bt);
 }
 
 /**
