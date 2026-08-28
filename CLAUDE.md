@@ -45,10 +45,11 @@ Output hex: `firmware/application/dist/application/production/application.produc
   unit** to land in the window. "Is the device in bootloader mode?" = window missed, retry.
 - `--getfw`/`--getbuild` speak the **bootloader** protocol (respond only in bootloader mode).
   Test the link to a **running app** with the CLI `VERSION` at 8N1 — not `--getfw`.
-- **Headless flash leaves the unit in the bootloader** after the 100% write (the tool's final
-  build-date + start-app steps don't complete). Boot the app with `... --start` (retry a couple
-  times to catch the window). Consequence: **Build Date / `--getbuild` stays stale** — verify a
-  flash took via the `VERSION` *string* (e.g. `1.4.33` → `1.4.34-bl1`), not the build date.
+- **Headless flash: the build-date write fails, but `--start` does boot the app.** Observed
+  2026-08-27 flashing `-bl6`: `Could not write build date`, then `App Started`, app up
+  unattended. (An earlier session saw the unit stranded in the bootloader — treat that as the
+  fallback, not the rule; if it happens, re-run `--start`.) Either way **Build Date /
+  `--getbuild` stays stale** — verify a flash took via the `VERSION` *string*, never the date.
 - **`BOOTLOADER` latches — this is the easy path, no power-cycle needed.** The CLI command
   writes EEPROM `0x07 = 0x01` and resets (`ui/cli.c:575-582`); the bootloader reads that flag
   and **waits indefinitely**, so there is no 6-second window to hit. Sequence that works
@@ -102,6 +103,15 @@ Output hex: `firmware/application/dist/application/production/application.produc
   `BOARD_VERSION_ONE`, `main.c:112-114`; no WM8804 fitted) — `DeviceID: 0000` is expected.
 - **Firmware can lag the tree:** check on-device `VERSION` before trusting `file:line`
   (a bench unit was 1.4.33 vs. tree 1.4.34). Flash to match before diagnosing/fix-testing.
+- **Is a reconnect BlueBus's or the phone's?** — the core B8-class question. With
+  `SET LOG BT ON`, a BlueBus link-back is a TX of `AA 00 0A 17 05 FF <profiles> <MAC LE>`
+  (cmd `0x17` = `BM83_CMD_PROFILES_LINK_BACK`), cadence ~10.4 s (`HANDLER_INT_DEVICE_SCAN` is
+  5000 ms; every other tick is eaten by the `CONNECTING` early-return, `handler_bt.c:447`).
+  **Always test reconnect logic with the phone's Bluetooth OFF** — iOS auto-reconnects on its
+  own and will otherwise take the credit for the firmware's work.
+- For in-car tests, run a **scripted background capture** on the port and have the user press
+  buttons, then read the log yourself — far better than asking them to judge on-screen
+  behaviour. Still one process on `/dev/ttyUSB0` at a time.
 - **In-car capture:** `.venv/bin/python utility/car_capture.py` (115200 8N1) logs to
   `~/bluebus-capture-*.log`, hides the DEBUG flood on-screen, exit **Ctrl-]**. Label events by
   typing `mark <text>` — unknown text echoes timestamped into the log (device replies "Command
@@ -150,3 +160,7 @@ Track next/prev routing is **UI-mode dependent**, which explains several reporte
 - `.venv/` is untracked and not in `.gitignore`.
 - The rtk/token-optimizer Bash hook mangles compound commands (multi-line `\`, `python -c`
   heredocs, `find -exec`). Put non-trivial logic in a scratchpad `.sh` and run `bash script.sh`.
+- **The same hook silently swallows `ls` and `git log --graph` output** — an existing file or
+  device node reads back as "not there", and a merge commit can look like it never happened.
+  When the answer matters, use `stat -c '%s %n'` instead of `ls`, and
+  `git show --no-patch --format='%H %P %s'` instead of `git log`.
