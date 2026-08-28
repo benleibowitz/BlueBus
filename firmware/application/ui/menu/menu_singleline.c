@@ -44,10 +44,10 @@ static uint8_t SETTINGS_TO_CONFIG_MAP[] = {
     CONFIG_SETTING_TEL_MODE,
     CONFIG_SETTING_COMFORT_BLINKERS,
     CONFIG_SETTING_COMFORT_PARKING_LAMPS,
+    CONFIG_SETTING_COMFORT_HOME_LIGHTS,
     CONFIG_SETTING_COMFORT_LOCKS,
     CONFIG_SETTING_COMFORT_UNLOCK,
-    CONFIG_SETTING_VISUAL_PDC,
-    CONFIG_SETTING_COMFORT_HOME_LIGHTS
+    CONFIG_SETTING_VISUAL_PDC
 };
 
 /**
@@ -160,7 +160,8 @@ void MenuSingleLineIBusSensorValueUpdate(void *ctx, uint8_t *type)
     }
     if (
         updateType == IBUS_SENSOR_VALUE_COOLANT_TEMP ||
-        updateType == IBUS_SENSOR_VALUE_OIL_TEMP
+        updateType == IBUS_SENSOR_VALUE_OIL_TEMP ||
+        updateType == IBUS_SENSOR_VALUE_TEMP_UNIT
     ) {
         MenuSingleLineOBC(context);
     }
@@ -204,27 +205,32 @@ void MenuSingleLineOBC(MenuSingleLineContext_t *context)
         return;
     }
 
-    uint8_t coolant = context->ibus->coolantTemperature;
-    uint8_t oil = context->ibus->oilTemperature;
+    int16_t coolant = context->ibus->coolantTemperature;
+    int16_t oil = context->ibus->oilTemperature;
+    uint16_t speed = context->vehicleSpeed;
 
     // Convert to Fahrenheit if configured
     if (ConfigGetTempUnit() == CONFIG_SETTING_TEMP_FAHRENHEIT) {
-        coolant = (coolant * 9 / 5) + 32;
+        coolant = UtilsConvertCelsiusToFahrenheit(coolant);
         if (oil != 0) {
-            oil = (oil * 9 / 5) + 32;
+            oil = UtilsConvertCelsiusToFahrenheit(oil);
         }
+    }
+    // Convert to miles per hour if configured
+    if (ConfigGetDistUnit() == 1) {
+        speed = UtilsConvertKmToMi(speed);
     }
 
     char text[25] = {0};
     if (context->uiMode == CONFIG_UI_MID) {
         // MID: 24 chars max
         if (oil != 0) {
-            snprintf(text, 24, "C:%d O:%d S:%u", coolant, oil, context->vehicleSpeed);
+            snprintf(text, 25, "C:%d O:%d S:%u", coolant, oil, speed);
         } else {
-            snprintf(text, 24, "Coolant:%d Speed:%u", coolant, context->vehicleSpeed);
+            snprintf(text, 25, "Coolant:%d Speed:%u", coolant, speed);
         }
     } else {
-        snprintf(text, 12, "C:%d S:%u", coolant, context->vehicleSpeed);
+        snprintf(text, 12, "C:%d S:%u", coolant, speed);
     }
     MenuSingleLineSetDisplayText(
         context,
@@ -476,8 +482,8 @@ void MenuSingleLineSettingsScroll(MenuSingleLineContext_t *context, uint8_t dire
     if (context->settingMode == MENU_SINGLELINE_SETTING_MODE_SCROLL_SETTINGS) {
         uint8_t nextOption = 0;
         if (context->settingIdx == MENU_SINGLELINE_SETTING_IDX_METADATA_MODE && direction == 0x01) {
-            nextOption = SETTINGS_MENU[MENU_SINGLELINE_SETTING_IDX_HOME_LIGHTS];
-        } else if(context->settingIdx == MENU_SINGLELINE_SETTING_IDX_HOME_LIGHTS && direction == 0x00) {
+            nextOption = SETTINGS_MENU[MENU_SINGLELINE_SETTING_IDX_PAIRINGS];
+        } else if(context->settingIdx == MENU_SINGLELINE_SETTING_IDX_PAIRINGS && direction == 0x00) {
             nextOption = SETTINGS_MENU[MENU_SINGLELINE_SETTING_IDX_METADATA_MODE];
         } else {
             if (direction == 0x00) {
@@ -744,7 +750,24 @@ void MenuSingleLineSettingsNextSetting(MenuSingleLineContext_t *context, uint8_t
         );
     }
     if (nextMenu == MENU_SINGLELINE_SETTING_IDX_PARK_LIGHTS) {
-        if (ConfigGetSetting(CONFIG_SETTING_COMFORT_PARKING_LAMPS) == CONFIG_SETTING_OFF) {
+        context->settingValue = ConfigGetSetting(CONFIG_SETTING_COMFORT_PARKING_LAMPS);
+        if (context->settingValue == CONFIG_SETTING_COMFORT_PARK_LIGHTS_FRONT) {
+            MenuSingleLineSetDisplayText(
+                context,
+                "Parking Lamps: Front",
+                0,
+                MENU_SINGLELINE_DISPLAY_UPDATE_MAIN
+            );
+            context->settingValue = CONFIG_SETTING_COMFORT_PARK_LIGHTS_FRONT;
+        } else if (context->settingValue == CONFIG_SETTING_COMFORT_PARK_LIGHTS_FRONT_AND_REAR) {
+            MenuSingleLineSetDisplayText(
+                context,
+                "Parking Lamps: Front + Rear",
+                0,
+                MENU_SINGLELINE_DISPLAY_UPDATE_MAIN
+            );
+            context->settingValue = CONFIG_SETTING_COMFORT_PARK_LIGHTS_FRONT_AND_REAR;
+        } else {
             MenuSingleLineSetDisplayText(
                 context,
                 "Parking Lamps: Off",
@@ -752,14 +775,6 @@ void MenuSingleLineSettingsNextSetting(MenuSingleLineContext_t *context, uint8_t
                 MENU_SINGLELINE_DISPLAY_UPDATE_MAIN
             );
             context->settingValue = CONFIG_SETTING_OFF;
-        } else {
-            MenuSingleLineSetDisplayText(
-                context,
-                "Parking Lamps: On",
-                0,
-                MENU_SINGLELINE_DISPLAY_UPDATE_MAIN
-            );
-            context->settingValue = CONFIG_SETTING_ON;
         }
     }
     if (nextMenu == MENU_SINGLELINE_SETTING_IDX_COMFORT_LOCKS) {
@@ -997,8 +1012,7 @@ void MenuSingleLineSettingsNextValue(MenuSingleLineContext_t *context, uint8_t d
         }
     }
     if (context->settingIdx == MENU_SINGLELINE_SETTING_IDX_LOWER_VOL_REV ||
-        context->settingIdx == MENU_SINGLELINE_SETTING_IDX_TEL_HFP ||
-        context->settingIdx == MENU_SINGLELINE_SETTING_IDX_PARK_LIGHTS
+        context->settingIdx == MENU_SINGLELINE_SETTING_IDX_TEL_HFP
     ) {
         if (context->settingValue == CONFIG_SETTING_OFF) {
             MenuSingleLineSetDisplayText(
@@ -1008,6 +1022,33 @@ void MenuSingleLineSettingsNextValue(MenuSingleLineContext_t *context, uint8_t d
                 MENU_SINGLELINE_DISPLAY_UPDATE_MAIN
             );
             context->settingValue = CONFIG_SETTING_ON;
+        } else {
+            MenuSingleLineSetDisplayText(
+                context,
+                "Off",
+                0,
+                MENU_SINGLELINE_DISPLAY_UPDATE_MAIN
+            );
+            context->settingValue = CONFIG_SETTING_OFF;
+        }
+    }
+    if (context->settingIdx == MENU_SINGLELINE_SETTING_IDX_PARK_LIGHTS) {
+        if (context->settingValue == CONFIG_SETTING_OFF) {
+            MenuSingleLineSetDisplayText(
+                context,
+                "Front",
+                0,
+                MENU_SINGLELINE_DISPLAY_UPDATE_MAIN
+            );
+            context->settingValue = CONFIG_SETTING_COMFORT_PARK_LIGHTS_FRONT;
+        } else if (context->settingValue == CONFIG_SETTING_COMFORT_PARK_LIGHTS_FRONT) {
+            MenuSingleLineSetDisplayText(
+                context,
+                "Front + Rear",
+                0,
+                MENU_SINGLELINE_DISPLAY_UPDATE_MAIN
+            );
+            context->settingValue = CONFIG_SETTING_COMFORT_PARK_LIGHTS_FRONT_AND_REAR;
         } else {
             MenuSingleLineSetDisplayText(
                 context,

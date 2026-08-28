@@ -97,8 +97,8 @@ void HandlerIBusInit(HandlerContext_t *context)
         context
     );
     EventRegisterCallback(
-        IBUS_EVENT_LCM_REDUNDANT_DATA,
-        &HandlerIBusLMRedundantData,
+        IBUS_EVENT_REDUNDANT_DATA,
+        &HandlerIBusRedundantData,
         context
     );
     EventRegisterCallback(
@@ -300,8 +300,8 @@ static void HandlerIBusLMActivateBulbs(
     uint8_t homeLights = context->lmState.homeLightsMode;
     switch (event) {
         case HANDLER_LM_EVENT_ALL_OFF:
-            parkingLamps = HANDLER_LM_COMF_PARKING_OFF;
-            context->lmState.parkingLampsMode = HANDLER_LM_COMF_PARKING_OFF;
+            parkingLamps = IBUS_LM_PARK_LIGHTS_OFF;
+            context->lmState.parkingLampsMode = IBUS_LM_PARK_LIGHTS_OFF;
             blinkers = HANDLER_LM_COMF_BLINK_OFF;
             context->lmState.blinkMode = HANDLER_LM_COMF_BLINK_OFF;
             break;
@@ -318,12 +318,16 @@ static void HandlerIBusLMActivateBulbs(
             context->lmState.blinkMode = HANDLER_LM_COMF_BLINK_RIGHT;
             break;
         case HANDLER_LM_EVENT_PARKING_OFF:
-            parkingLamps = HANDLER_LM_COMF_PARKING_OFF;
-            context->lmState.parkingLampsMode = HANDLER_LM_COMF_PARKING_OFF;
+            parkingLamps = IBUS_LM_PARK_LIGHTS_OFF;
+            context->lmState.parkingLampsMode = IBUS_LM_PARK_LIGHTS_OFF;
             break;
-        case HANDLER_LM_EVENT_PARKING_ON:
-            parkingLamps = HANDLER_LM_COMF_PARKING_ON;
-            context->lmState.parkingLampsMode = HANDLER_LM_COMF_PARKING_ON;
+        case HANDLER_LM_EVENT_PARKING_FRONT:
+            parkingLamps = IBUS_LM_PARK_LIGHTS_FRONT;
+            context->lmState.parkingLampsMode = IBUS_LM_PARK_LIGHTS_FRONT;
+            break;
+        case HANDLER_LM_EVENT_PARKING_FRONT_AND_REAR:
+            parkingLamps = IBUS_LM_PARK_LIGHTS_FRONT_AND_REAR;
+            context->lmState.parkingLampsMode = IBUS_LM_PARK_LIGHTS_FRONT_AND_REAR;
             break;
         case HANDLER_LM_EVENT_HOME_FOLLOW:
             homeLights = IBUS_LM_HOME_FOLLOW;
@@ -342,7 +346,7 @@ static void HandlerIBusLMActivateBulbs(
     }
     if (
         blinkers == HANDLER_LM_COMF_BLINK_OFF &&
-        parkingLamps == HANDLER_LM_COMF_PARKING_OFF &&
+        parkingLamps == IBUS_LM_PARK_LIGHTS_OFF &&
         homeLights == IBUS_LM_HOME_OFF
     ) {
         IBusCommandDIATerminateDiag(context->ibus, IBUS_DEVICE_LCM);
@@ -670,6 +674,9 @@ void HandlerIBusGMDiagAck(void *ctx, uint8_t *pkt)
     if (context->gmState.unlockState == HANDLER_ZKE_UNLOCK_STATE_UNLOCKING) {
         context->gmState.unlockState = HANDLER_ZKE_UNLOCK_STATE_OFF;
         IBusCommandGMDoorCenterLockButton(context->ibus);
+    } else if (context->gmState.lockState == HANDLER_ZKE_LOCK_STATE_LOCKING) {
+        context->gmState.lockState = HANDLER_ZKE_LOCK_STATE_OFF;
+        IBusCommandGMDoorLockDriver(context->ibus);
     }
 }
 
@@ -692,6 +699,18 @@ void HandlerIBusGMIdentResponse(void *ctx, uint8_t *pkt)
     }
     if (ConfigGetSetting(CONFIG_GM_VARIANT_ADDRESS) != *pkt) {
         ConfigSetSetting(CONFIG_GM_VARIANT_ADDRESS, *pkt);
+    }
+    // R50/R53 Mini Cooper: the ZKE is also the LSZ -- there is no separate
+    // light module at 0xD0. Redirect all LM requests to the GM address.
+    if (*pkt == IBUS_GM_ZKEBC1) {
+        context->ibus->moduleStatus.LCM = 1;
+        context->ibus->lmVariant = IBUS_LM_ZKEBC1;
+        ConfigSetLMVariant(IBUS_LM_ZKEBC1);
+    }
+    if (*pkt == IBUS_GM_ZKEBC1RD) {
+        context->ibus->moduleStatus.LCM = 1;
+        context->ibus->lmVariant = IBUS_LM_ZKEBC1RD;
+        ConfigSetLMVariant(IBUS_LM_ZKEBC1RD);
     }
 }
 
@@ -749,6 +768,7 @@ void HandlerIBusGMDoorsFlapsStatusResponse(void *ctx, uint8_t *pkt)
         LogInfo(LOG_SOURCE_SYSTEM, "Handler: Central Locks locked");
         context->gmState.doorsLocked = 1;
         context->gmState.unlockState = 0;
+        context->gmState.lockState = 0;
     } else {
         LogInfo(LOG_SOURCE_SYSTEM, "Handler: Central Locks unlocked");
         context->gmState.doorsLocked = 0;
@@ -914,7 +934,6 @@ void HandlerIBusIKEIgnitionStatus(void *ctx, uint8_t *pkt)
             context->monitorStatus = HANDLER_MONITOR_STATUS_UNSET;
             context->gmState.doorsLocked = 0;
             context->gmState.lowSideDoors = 0;
-            TimerUnregisterScheduledTask(&HandlerTimerIBusIdent);
             // Arm Follow Me Home if ignition was at KL15 or above
             uint8_t homeLightss = ConfigGetSetting(CONFIG_SETTING_COMFORT_HOME_LIGHTS);
             if (
@@ -974,6 +993,7 @@ void HandlerIBusIKEIgnitionStatus(void *ctx, uint8_t *pkt)
             UtilsSetPinMode(UTILS_PIN_TEL_ON, 1);
             context->telOnStatus = HANDLER_TEL_ON;
             context->gmState.unlockState = HANDLER_ZKE_UNLOCK_STATE_OFF;
+            context->gmState.lockState = HANDLER_ZKE_LOCK_STATE_OFF;
             LogDebug(LOG_SOURCE_SYSTEM, "Ign On");
             // Reset the metadata so we don't display the wrong data
             BTClearMetadata(context->bt);
@@ -1015,6 +1035,8 @@ void HandlerIBusIKEIgnitionStatus(void *ctx, uint8_t *pkt)
             // Ask the LCM for the redundant data
             LogDebug(LOG_SOURCE_SYSTEM, "Handler: Request LCM Redundant Data");
             IBusCommandLMGetRedundantData(context->ibus);
+            // Refresh the vehicle configuration to align UOMs
+            IBusCommandIKEGetVehicleConfig(context->ibus);
         }
     } else if (ignitionStatus > IBUS_IGNITION_OFF) {
         // Send the CDC Status only if we are not on a call
@@ -1076,6 +1098,19 @@ void HandlerIBusIKESpeedRPMUpdate(void *ctx, uint8_t *pkt)
                 IBusCommandGMDoorCenterLockButton(context->ibus);
             } else {
                 IBusCommandGMDoorLockAll(context->ibus);
+                // Only the ZKE5 has the dedicated driver-door motor (MVRFT)
+                // that the IBusCommandGMDoorLockDriver() follow-up drives.
+                // That command emits the bare ZKE5 job {0x0C, 0x47, 0x01},
+                // which a ZKE3/ZKE4 would parse as sub-module 0x47 / job 0x01
+                // -- an arbitrary diagnostic job on the body module. Match the
+                // ZKE5 test IBusCommandGMDoorLockAll() itself uses to pick its
+                // payload, so an unidentified vehicleType (0x00, e.g. after a
+                // VIN reset) cannot arm the follow-up either.
+                if (context->ibus->vehicleType == IBUS_VEHICLE_TYPE_E46 ||
+                    context->ibus->vehicleType == IBUS_VEHICLE_TYPE_E8X
+                ) {
+                    context->gmState.lockState = HANDLER_ZKE_LOCK_STATE_LOCKING;
+                }
             }
             context->gmState.doorsLocked = 1;
             context->gmState.unlockState = HANDLER_ZKE_UNLOCK_STATE_OFF;
@@ -1095,7 +1130,8 @@ void HandlerIBusIKESpeedRPMUpdate(void *ctx, uint8_t *pkt)
 /**
  * HandlerIBusIKEVehicleConfig()
  *     Description:
- *         Handle updates to the vehicle configuration values
+ *         Handle updates to the vehicle configuration values. This includes
+ *         the units and language that the cluster is configured for
  *     Params:
  *         void *ctx - The context provided at registration
  *         uint8_t *pkt - The IBus Packet
@@ -1104,6 +1140,60 @@ void HandlerIBusIKESpeedRPMUpdate(void *ctx, uint8_t *pkt)
  */
 void HandlerIBusIKEVehicleConfig(void *ctx, uint8_t *pkt)
 {
+    // Update the temperature unit
+    uint8_t tempUnit = IBusGetConfigTemp(pkt);
+    if (tempUnit != ConfigGetTempUnit()) {
+        ConfigSetTempUnit(tempUnit);
+        uint8_t valueType = IBUS_SENSOR_VALUE_TEMP_UNIT;
+        EventTriggerCallback(IBUS_EVENT_SENSOR_VALUE_UPDATE, &valueType);
+    }
+    // Update the distance unit
+    uint8_t distUnit = IBusGetConfigDistance(pkt);
+    if (distUnit != ConfigGetDistUnit()) {
+        ConfigSetDistUnit(distUnit);
+    }
+    // Update the language, if we support it
+    uint8_t lang = CONFIG_SETTING_LANGUAGE_ENGLISH;
+    switch (IBusGetConfigLanguage(pkt)) {
+        case 0: // DE
+            lang = CONFIG_SETTING_LANGUAGE_GERMAN;
+            break;
+        case 3: // IT
+            lang = CONFIG_SETTING_LANGUAGE_ITALIAN;
+            break;
+        case 4: // ES
+            lang = CONFIG_SETTING_LANGUAGE_SPANISH;
+            break;
+        case 6: // FR
+            lang = CONFIG_SETTING_LANGUAGE_FRENCH;
+            break;
+        case 9: // NL
+            lang = CONFIG_SETTING_LANGUAGE_DUTCH;
+            break;
+        case 10: // RU
+            lang = CONFIG_SETTING_LANGUAGE_RUSSIAN;
+            break;
+        case 1: // GB
+        case 2: // US
+        case 5: // JP
+        case 7: // CA
+        case 8: // GOLF
+        default:
+            lang = CONFIG_SETTING_LANGUAGE_ENGLISH;
+            break;
+    }
+    uint8_t configuredLang = ConfigGetSetting(CONFIG_SETTING_LANGUAGE);
+    if (
+        (
+            configuredLang == CONFIG_SETTING_LANGUAGE_AUTO ||
+            configuredLang == 255 ||
+            configuredLang >= 0x80
+        ) &&
+        lang != (configuredLang & 0x0F)
+    ) {
+        // Overwrite only when not flagged as user-forced
+        ConfigSetSetting(CONFIG_SETTING_LANGUAGE, (lang | 0x80));
+    }
     uint8_t rawVehicleType = (pkt[IBUS_PKT_DB1] >> 4) & 0xF;
     uint8_t detectedVehicleType = IBusGetVehicleType(pkt);
     if (detectedVehicleType == 0xFF) {
@@ -1346,19 +1436,30 @@ void HandlerIBusLMLightStatus(void *ctx, uint8_t *pkt)
         }
     }
     // Engage ANGEL EYEZ
-    if (parkingLamps == CONFIG_SETTING_ON) {
+    if (parkingLamps == CONFIG_SETTING_COMFORT_PARK_LIGHTS_FRONT) {
         uint8_t lightStatus = pkt[IBUS_PKT_DB1];
         if (
-            context->lmState.parkingLampsMode == HANDLER_LM_COMF_PARKING_ON ||
+            context->lmState.parkingLampsMode == HANDLER_LM_COMF_PARKING_FRONT ||
             UTILS_CHECK_BIT(lightStatus, IBUS_LM_SIG_BIT_PARKING) ||
             UTILS_CHECK_BIT(lightStatus, IBUS_LM_SIG_BIT_LOW_BEAM) ||
             UTILS_CHECK_BIT(lightStatus, IBUS_LM_SIG_BIT_HIGH_BEAM)
         ) {
             return;
         }
-        HandlerIBusLMActivateBulbs(context, HANDLER_LM_EVENT_PARKING_ON);
+        HandlerIBusLMActivateBulbs(context, HANDLER_LM_EVENT_PARKING_FRONT);
+    } else if (parkingLamps == CONFIG_SETTING_COMFORT_PARK_LIGHTS_FRONT_AND_REAR) {
+        uint8_t lightStatus = pkt[IBUS_PKT_DB1];
+        if (
+            context->lmState.parkingLampsMode == HANDLER_LM_COMF_PARKING_FRONT_AND_REAR ||
+            UTILS_CHECK_BIT(lightStatus, IBUS_LM_SIG_BIT_PARKING) ||
+            UTILS_CHECK_BIT(lightStatus, IBUS_LM_SIG_BIT_LOW_BEAM) ||
+            UTILS_CHECK_BIT(lightStatus, IBUS_LM_SIG_BIT_HIGH_BEAM)
+        ) {
+            return;
+        }
+        HandlerIBusLMActivateBulbs(context, HANDLER_LM_EVENT_PARKING_FRONT_AND_REAR);
     } else {
-        if (context->lmState.parkingLampsMode == HANDLER_LM_COMF_PARKING_ON) {
+        if (context->lmState.parkingLampsMode == HANDLER_LM_COMF_PARKING_FRONT || context->lmState.parkingLampsMode == HANDLER_LM_COMF_PARKING_FRONT_AND_REAR) {
             HandlerIBusLMActivateBulbs(context, HANDLER_LM_EVENT_PARKING_OFF);
         }
     }
@@ -1378,69 +1479,18 @@ void HandlerIBusLMLightStatus(void *ctx, uint8_t *pkt)
 void HandlerIBusLMDimmerStatus(void *ctx, uint8_t *pkt)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
-    if (ConfigGetSetting(CONFIG_SETTING_LM_IO_POLL_DISABLED) == CONFIG_SETTING_OFF) {
+    if (
+        ConfigGetSetting(CONFIG_SETTING_LM_IO_POLL_DISABLED) == CONFIG_SETTING_OFF &&
+        context->ibus->lmVariant != IBUS_LM_ZKEBC1 &&
+        context->ibus->lmVariant != IBUS_LM_ZKEBC1RD
+    ) {
         uint8_t checksum = IBusGetLMDimmerChecksum(pkt);
-        if (checksum != context->lmDimmerChecksum) {
-            IBusCommandDIAGetIOStatus(context->ibus, IBUS_DEVICE_LCM);
-            context->lmDimmerChecksum = checksum;
-            context->lmLastIOStatus = TimerGetMillis();
+        if (checksum == context->lmDimmerChecksum) {
+            return;
         }
-    }
-}
-
-/**
- * HandlerIBusLMRedundantData()
- *     Description:
- *         Check the VIN to see if we're in a new vehicle
- *         Raw: D0 10 80 54 50 4E 66 05 80 06 10 42 38 07 00 06 05 81
- *     Params:
- *         void *ctx - The context provided at registration
- *         uint8_t *tmp - Any event data
- *     Returns:
- *         void
- */
-void HandlerIBusLMRedundantData(void *ctx, uint8_t *pkt)
-{
-    HandlerContext_t *context = (HandlerContext_t *) ctx;
-    uint8_t currentVehicleId[5] = {};
-    ConfigGetVehicleIdentity(currentVehicleId);
-    uint8_t vehicleId[] = {
-        pkt[IBUS_PKT_DB1],
-        pkt[IBUS_PKT_DB2],
-        pkt[IBUS_PKT_DB3],
-        pkt[IBUS_PKT_DB4],
-        (pkt[IBUS_PKT_DB5] >> 4) & 0xF,
-    };
-    // Check VIN
-    if (memcmp(&vehicleId, &currentVehicleId, 5) != 0) {
-        char vinTwo[] = {vehicleId[0], vehicleId[1], '\0'};
-        LogWarning(
-            "Detected VIN Change: %s%02x%02x%x",
-            vinTwo,
-            vehicleId[2],
-            vehicleId[3],
-            vehicleId[4]
-        );
-        // Reset what we know about the car
-        ConfigSetByte(CONFIG_UI_MODE, 0x00);
-        ConfigSetByte(CONFIG_NAV_TYPE, 0x00);
-        ConfigSetByte(CONFIG_VEHICLE_TYPE, 0x00);
-        ConfigSetByte(CONFIG_LM_VARIANT, 0x00);
-        ConfigSetByte(CONFIG_GM_VARIANT, 0x00);
-        // Save the new VIN
-        ConfigSetVehicleIdentity(vehicleId);
-        // Request the vehicle configuration
-        IBusCommandIKEGetVehicleConfig(context->ibus);
-        // Fallback to the CD53 UI as appropriate
-        if (context->ibus->moduleStatus.MID == 0 &&
-            context->ibus->moduleStatus.GT == 0 &&
-            context->ibus->moduleStatus.BMBT == 0 &&
-            context->ibus->moduleStatus.VM == 0 &&
-            context->uiMode != CONFIG_UI_CD53
-        ) {
-            LogInfo(LOG_SOURCE_SYSTEM, "Fallback to CD53");
-            HandlerIBusSwitchUI(context, CONFIG_UI_CD53);
-        }
+        IBusCommandDIAGetIOStatus(context->ibus, IBUS_DEVICE_LCM);
+        context->lmDimmerChecksum = checksum;
+        context->lmLastIOStatus = TimerGetMillis();
     }
 }
 
@@ -1760,6 +1810,72 @@ void HandlerIBusPDCStatus(void *ctx, uint8_t *pkt)
 }
 
 /**
+ * HandlerIBusRedundantData()
+ *     Description:
+ *         Check the VIN to see if we're in a new vehicle
+ *         Note: We can also receive redundant data from the ZKE on Mini's
+ *         Raw: D0 10 80 54 50 4E 66 05 80 06 10 42 38 07 00 06 05 81
+ *     Params:
+ *         void *ctx - The context provided at registration
+ *         uint8_t *tmp - Any event data
+ *     Returns:
+ *         void
+ */
+void HandlerIBusRedundantData(void *ctx, uint8_t *pkt)
+{
+    HandlerContext_t *context = (HandlerContext_t *) ctx;
+    // The GM is a second source for this frame alongside the LM, so the length
+    // is no longer implied by the sender. The VIN read below reaches DB5
+    // (index 8) and the last data byte sits at index IBUS_PKT_LEN, so a shorter
+    // frame would compare against the checksum and whatever follows it. That
+    // reads as a VIN change and wipes the vehicle/GM/LM identity out of EEPROM,
+    // which survives a flash -- so drop anything too short to hold a VIN.
+    if (pkt[IBUS_PKT_LEN] < 0x08) {
+        return;
+    }
+    uint8_t currentVehicleId[5] = {};
+    ConfigGetVehicleIdentity(currentVehicleId);
+    uint8_t vehicleId[] = {
+        pkt[IBUS_PKT_DB1],
+        pkt[IBUS_PKT_DB2],
+        pkt[IBUS_PKT_DB3],
+        pkt[IBUS_PKT_DB4],
+        (pkt[IBUS_PKT_DB5] >> 4) & 0xF,
+    };
+    // Check VIN
+    if (memcmp(&vehicleId, &currentVehicleId, 5) != 0) {
+        char vinTwo[] = {vehicleId[0], vehicleId[1], '\0'};
+        LogWarning(
+            "Detected VIN Change: %s%02x%02x%x",
+            vinTwo,
+            vehicleId[2],
+            vehicleId[3],
+            vehicleId[4]
+        );
+        // Reset what we know about the car
+        ConfigSetByte(CONFIG_UI_MODE, 0x00);
+        ConfigSetByte(CONFIG_NAV_TYPE, 0x00);
+        ConfigSetByte(CONFIG_VEHICLE_TYPE, 0x00);
+        ConfigSetByte(CONFIG_LM_VARIANT, 0x00);
+        ConfigSetByte(CONFIG_GM_VARIANT, 0x00);
+        // Save the new VIN
+        ConfigSetVehicleIdentity(vehicleId);
+        // Request the vehicle configuration
+        IBusCommandIKEGetVehicleConfig(context->ibus);
+        // Fallback to the CD53 UI as appropriate
+        if (context->ibus->moduleStatus.MID == 0 &&
+            context->ibus->moduleStatus.GT == 0 &&
+            context->ibus->moduleStatus.BMBT == 0 &&
+            context->ibus->moduleStatus.VM == 0 &&
+            context->uiMode != CONFIG_UI_CD53
+        ) {
+            LogInfo(LOG_SOURCE_SYSTEM, "Fallback to CD53");
+            HandlerIBusSwitchUI(context, CONFIG_UI_CD53);
+        }
+    }
+}
+
+/**
  * HandlerIBusVMDIAIdentityResponse()
  *     Description:
  *         Identify the video module hardware and software versions
@@ -2016,6 +2132,14 @@ void HandlerTimerIBusCDCAnnounce(void *ctx)
     uint32_t now = TimerGetMillis();
     uint32_t pollTimeDiff = now - context->cdChangerLastPoll;
     uint32_t radRxTimeDiff = now - context->radLastMessage;
+    if (
+        context->ibus->ignitionStatus == IBUS_IGNITION_KL99 &&
+        radRxTimeDiff >= HANDLER_KL99_RAD_TIMEOUT_MILLIS
+    ) {
+        LogWarning("KL-99: Timeout");
+        IBusSetInternalIgnitionStatus(context->ibus, IBUS_IGNITION_OFF);
+        return;
+    }
     if (pollTimeDiff >= HANDLER_CDC_ANOUNCE_TIMEOUT &&
         radRxTimeDiff < 61000 &&
         HandlerIBusGetIsIgnitionStatusOn(context) == 1
@@ -2067,7 +2191,11 @@ void HandlerTimerIBusCDCSendStatus(void *ctx)
 void HandlerTimerIBusLCMIOStatus(void *ctx)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
-    if (ConfigGetSetting(CONFIG_SETTING_LM_IO_POLL_DISABLED) == CONFIG_SETTING_OFF) {
+    if (
+        ConfigGetSetting(CONFIG_SETTING_LM_IO_POLL_DISABLED) == CONFIG_SETTING_OFF &&
+        context->ibus->lmVariant != IBUS_LM_ZKEBC1 &&
+        context->ibus->lmVariant != IBUS_LM_ZKEBC1RD
+    ) {
         uint32_t now = TimerGetMillis();
         uint32_t timeDiff = now - context->lmLastIOStatus;
         if (timeDiff >= HANDLER_LCM_IO_TIMEOUT && HandlerIBusGetIsIgnitionStatusOn(context) == 1) {
@@ -2169,6 +2297,9 @@ void HandlerTimerIBusIdent(void *ctx)
     HandlerContext_t *context = (HandlerContext_t *) ctx;
     uint8_t lmVariant = ConfigGetLMVariant();
     uint8_t gmVariant = ConfigGetSetting(CONFIG_GM_VARIANT);
+    if (context->ibus->ignitionStatus < IBUS_IGNITION_KL15) {
+        return;
+    }
     if (
         context->ibus->moduleStatus.LCM == 1 &&
         lmVariant == CONFIG_SETTING_OFF
@@ -2178,7 +2309,6 @@ void HandlerTimerIBusIdent(void *ctx)
     }
     if (
         context->ibus->moduleStatus.GM == 1 &&
-        context->ibus->ignitionStatus >= IBUS_IGNITION_KL15 &&
         gmVariant == CONFIG_SETTING_OFF
     ) {
         // Identify the ZKE / GM if we do not have an ID for it
