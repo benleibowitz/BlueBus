@@ -147,8 +147,14 @@ Track next/prev routing is **UI-mode dependent**, which explains several reporte
 - **GM variant matters and is not year-derivable** — don't assume (a 2001 740i turned out GM1,
   not GM5). GM1/GM4 have **no discrete unlock job** (central-lock TOGGLE only, DIA job `0x0B`);
   GM5 has explicit unlock (`0x42`/`0x43`, central-lock job `0x14`). Read it off the bus: the
-  toggle/lock frame's job byte, or a `GM: ZKE3_GM1`/`_GM5` log line. `IBusCommandGMDoorUnlockHigh`
-  sends the GM5 job unconditionally on E38 — unsafe on a GM1 module.
+  toggle/lock frame's job byte, or a `GM: ZKE3_GM1`/`_GM5` log line. The caution applies to
+  **new** call sites: sending a GM5 job to a GM1 module is unsafe. The existing GM5 calls are
+  already gated and do **not** fire on E38 — `IBusCommandGMDoorUnlockHigh`/`UnlockAll`
+  (`handler_ibus.c:929`, `:970`) sit inside `E46 || E8X` branches, and upstream's ZKE5
+  `IBusCommandGMDoorLockDriver` (`:679`) only runs when `lockState == LOCKING`, which is set
+  solely in the non-E38 branch (`:1101`). All three E38 paths route to
+  `IBusCommandGMDoorCenterLockButton`. (Verified 2026-08-28; an earlier note here claimed
+  `UnlockHigh` fired unconditionally on E38 — that was wrong.)
 
 ## Conventions
 
