@@ -7,7 +7,16 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
-## 1.4.40-bl7 — built 2026-08-28, NOT YET FLASHED
+## 1.4.40-bl7 — flashed 2026-08-28 (current)
+Flashed as a single step rather than incrementally, so a regression here spans five
+subsystems — revert candidates are the individual cherry-picks, listed below.
+Post-flash bench state (before any drive test): all trap counters 0, last reset
+`External (MCLR)` (the bootloader reset, expected), `IBus TX Overflows: 0`,
+`IBus TX Abandons: 0`. RAD (P/N 6902718) and GT (P/N 6915035) both answer, so the
+I-Bus is not deaf. EEPROM survived: serial 8852 intact and the B7 breadcrumbs carried
+over from `-bl6` (`Music Cmd w/o AVRCP: 11`, `Command NAKs: 11`, last `04 -> 01`).
+`GET BYTE 18` = `0x01` = `IBUS_GM_ZKE3_GM1` — **GM1 confirmed on this car**, which is
+what makes the two guards below load-bearing.
 Upstream sync: cherry-picks Ted's 10 commits from `b7ccd83..upstream/master` (2026-07-09 →
 2026-08-16) onto the fork, in order and commit-by-commit so any single one can be reverted
 in isolation. `FIRMWARE_VERSION_PATCH` moves 35 → 40 with upstream; no EEPROM migration was
@@ -67,7 +76,7 @@ both fixing upstream defects rather than merge damage:
   test, so a Mini R5x, an E46 with a ZKE3, or an unidentified `vehicleType == 0x00` (reachable
   on this E38 via the VIN wipe above) cannot route into a ZKE5-only job.
 
-## 1.4.35-bl6 — flashed 2026-08-27
+## 1.4.35-bl6 — flashed 2026-08-27 (superseded by -bl7)
 BT reconnect + device-identity cluster: B8, B10 and B12. **B8 and B12 are verified in car;
 B10 shipped unverified** — its tap-gate code has never been exercised on hardware, and its
 `menu_singleline.c` half (CD53/MID) cannot be tested on this unit at all, which runs BMBT.
