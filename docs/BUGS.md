@@ -697,7 +697,7 @@ patchiness returns; if it does, check `BM83 Max Link DB` in `GET ERR` before doi
 
 ---
 
-### B8. [CONFIRMED-IN-CODE · 2026-08-23 · S2] Auto-reconnect machinery is permanently disarmed by a *successful* pairing (`btSelectedDevice` stuck at `NONE`)
+### B8. [FIX VERIFIED IN CAR · 1.4.35-bl6 · 2026-08-27 · S2] Auto-reconnect machinery is permanently disarmed by a *successful* pairing (`btSelectedDevice` stuck at `NONE`)
 
 **Symptom (user report, 2026-08-23):** every so often Bluetooth drops (or fails to connect)
 and nothing recovers it short of clearing pairings + restarting BT on the iPhone + re-pairing
@@ -795,7 +795,7 @@ in the car. Fix alongside B8 — one-line: pass `&state` like the BTM-status pat
 
 ---
 
-### B10. [CONFIRMED-IN-CODE · 2026-08-23 · S3] BMBT "select a device" is a no-op when only one phone is paired
+### B10. [FIX SHIPPED IN 1.4.35-bl6 · NOT YET VERIFIED ON HARDWARE · 2026-08-27 · S3] BMBT "select a device" is a no-op when only one phone is paired
 
 `ui/bmbt.c:3541` only raises `UI_EVENT_INITIATE_CONNECTION` when
 `context->bt->activeDevice.deviceIndex != selectedDeviceId`. On disconnect,
@@ -897,7 +897,7 @@ the freed slot. Removing the unregister call eliminates this for free.
 
 ---
 
-### B12. [CONFIRMED-IN-CODE · 2026-08-23 · S3] BMBT header claims a connected device whenever device 0 has a name — connection state is never checked
+### B12. [FIX VERIFIED IN CAR · 1.4.35-bl6 · 2026-08-27 · S3] BMBT header claims a connected device whenever device 0 has a name — connection state is never checked
 
 **This is why the user's screen said "connected to Ben's iPhone" while the phone disagreed.**
 It is a display defect, **not** evidence of stale connection state in RAM — do not use that
@@ -1049,6 +1049,58 @@ able to RX".
 bug. `docs/BUGS.md`'s earlier reading of `ERR_RTX` as "ambiguous, probably an undriven bench
 bus" (2026-07-07 probe note) is correct only on the bench — in the car it means the UART is
 gone or the wiring is open.
+
+---
+
+### B14. [CONFIRMED-IN-CODE · 2026-08-24 · S2] Unchecked PDL index from EEPROM on ignition-on
+
+**Symptom (predicted):** out-of-bounds read, and a connect attempt against garbage, on the
+ignition-on transition. Could present as a hang, a trap, or a silent failure to link back on
+the first key cycle after pairing.
+
+**Evidence.** `handler/handler_ibus.c:988-991`:
+
+```c
+if (context->bt->pairedDevicesCount > 0) {
+    uint8_t lastDevice = ConfigGetSetting(CONFIG_SETTING_LAST_CONNECTED_DEVICE);
+    BTPairedDevice_t *dev = &context->bt->pairedDevices[lastDevice];
+    BTCommandConnect(context->bt, dev);
+}
+```
+
+`lastDevice` is used as an index into `pairedDevices[BT_MAX_PAIRINGS]` (**8** entries,
+`lib/bt/bt_common.h:67, 305`) with **no bounds check**. `ConfigGetSetting`
+(`lib/config.c:422-432`) validates only the *setting address*, never the *value* — it returns
+the raw EEPROM byte. An erased EEPROM byte reads `0xFF`, giving `pairedDevices[255]`, roughly
+`255 * sizeof(BTPairedDevice_t)` bytes past the array.
+
+**Reachability.** The guard is `pairedDevicesCount > 0`, which says nothing about
+`LAST_CONNECTED_DEVICE`. That setting is only written on a *fully* established link —
+`handler_bt.c:520-527` requires both `a2dpId != 0` and `avrcpId != 0`. So a unit that has
+paired but never completed an A2DP+AVRCP link (**exactly the B7/H1 failure mode**) can reach
+ignition-on with pairings present and the byte never initialised. EEPROM survives reflashing,
+so this is not cleared by an update.
+
+**Why it matters:** B7/H1 is the very condition that leaves the byte unwritten, so the two
+bugs are mutually reinforcing on the same unit.
+
+**⚠️ B8 actively poisoned this value (pre-`-bl6`).** `handler_bt.c:527` persists
+`context->btSelectedDevice` into `LAST_CONNECTED_DEVICE`, and that write is **not** gated by
+the reconnect guard at `:445`. So under the old sentinel scheme: pairing succeeds → cursor
+latches at `0xF` → the *phone* initiates a connection → both `a2dpId` and `avrcpId` come up →
+`0x0F` is written to EEPROM. The next ignition-on then reads `pairedDevices[15]` on an
+8-element array. **The B8 fix removes this source (the cursor can no longer hold `0xF`), but it
+does not clean an already-poisoned EEPROM byte** — a unit that has been running the latched
+firmware may hold `0x0F` right now, and EEPROM survives reflashing. Worth reading off the
+bench before assuming the fix is sufficient; B14's bounds check is still required.
+
+**Fix:** bound the value before use — `if (lastDevice >= context->bt->pairedDevicesCount)
+{ lastDevice = 0; }` — and consider having `ConfigGetSetting` callers that index arrays do the
+same. Note `upgrade.c:123`, `ui/cli.c:1044`, `ui/bmbt.c:3530` and
+`ui/menu/menu_singleline.c:340` all reset it to `0x00` on "clear pairings", so the poison value
+only survives on a unit that has never done that.
+
+**Found:** while designing the B8 fix (`docs/NEXT_B8_B10_B12.md`); not part of that diff.
 
 ---
 

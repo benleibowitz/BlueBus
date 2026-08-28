@@ -442,13 +442,15 @@ void HandlerBTDeviceDisconnected(void *ctx, uint8_t *data)
         return;
     }
     BTCommandSetConnectable(context->bt, BT_STATE_ON);
-    if (context->btSelectedDevice != HANDLER_BT_SELECTED_DEVICE_NONE) {
+    // Do not reach back out to the PDL while the user is pairing a new device
+    if (context->bt->discoverable == BT_STATE_OFF) {
         if (context->btStatus == HANDLER_BT_STATUS_CONNECTING) {
             return;
         }
+        // Defensive: the cursor is bounded by every writer, but clamp rather than
+        // abandon the attempt if it ever is not
         if (context->btSelectedDevice >= BT_MAX_PAIRINGS) {
             context->btSelectedDevice = 0;
-            return;
         }
         HandlerBTConnect(context);
     }
@@ -594,7 +596,10 @@ void HandlerBTDeviceLinkDisconnected(void *ctx, uint8_t *data)
 /**
  * HandlerBTPairingStatus()
  *     Description:
- *         Act upon pairing status updates
+ *         Act upon pairing status updates. Suppressing reconnects while pairing is
+ *         handled by the bt->discoverable tests in the reconnect paths, so all that
+ *         is left to do here is retry immediately once pairing ends rather than
+ *         waiting out the scan interval.
  *     Params:
  *         void *ctx - The context provided at registration
  *         uint8_t *status - The current pairing status
@@ -604,10 +609,7 @@ void HandlerBTDeviceLinkDisconnected(void *ctx, uint8_t *data)
 void HandlerBTPairingStatus(void *ctx, uint8_t *status)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
-    if (*status == BT_STATE_ON) {
-        context->btSelectedDevice = HANDLER_BT_SELECTED_DEVICE_NONE;
-    } else {
-        context->btSelectedDevice = 0;
+    if (*status == BT_STATE_OFF) {
         TimerTriggerScheduledTask(context->deviceScanTimerId);
     }
 }
@@ -914,7 +916,7 @@ void HandlerBTBM83BootStatus(void *ctx, uint8_t *data)
     }
     if (
         type == BM83_DATA_BTM_STATUS_STANDBY_ON &&
-        context->btSelectedDevice != HANDLER_BT_SELECTED_DEVICE_NONE
+        context->bt->discoverable == BT_STATE_OFF
     ) {
         BTCommandSetConnectable(context->bt, BT_STATE_ON);
         TimerTriggerScheduledTask(context->deviceScanTimerId);
@@ -940,7 +942,7 @@ void HandlerTimerBTScanDevices(void *ctx)
     }
     if (
         context->bt->status == BT_STATUS_DISCONNECTED &&
-        context->btSelectedDevice != HANDLER_BT_SELECTED_DEVICE_NONE &&
+        context->bt->discoverable == BT_STATE_OFF &&
         context->bt->pairedDevicesCount > 0
     ) {
         HandlerBTConnect(context);

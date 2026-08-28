@@ -29,6 +29,29 @@ void BTClearActiveDevice(BT_t *bt)
 }
 
 /**
+ * BTHasActiveDevice()
+ *     Description:
+ *        Test if the active device describes a real connection. BTClearActiveDevice()
+ *        zeroes the whole record, so activeDevice.deviceIndex falls back to zero on a
+ *        disconnect and is indistinguishable from "paired device zero is connected".
+ *        Every site that displays or selects a device must ask this rather than trust
+ *        the index. Kept as a single test behind one function so the gate can be
+ *        retuned (a2dpId, hfpId) in one place if the bench shows that a link back can
+ *        complete without an ACL_CONN status.
+ *     Params:
+ *         BT_t *bt - A pointer to the module object
+ *     Returns:
+ *         uint8_t - 1 if a device is actively connected, 0 if not
+ */
+uint8_t BTHasActiveDevice(BT_t *bt)
+{
+    if (bt->activeDevice.status == BT_DEVICE_STATUS_CONNECTED) {
+        return 1;
+    }
+    return 0;
+}
+
+/**
  * BTClearMetadata()
  *     Description:
  *        (Re)Initialize the metadata fields to blank
