@@ -795,7 +795,7 @@ in the car. Fix alongside B8 — one-line: pass `&state` like the BTM-status pat
 
 ---
 
-### B10. [FIXED IN TREE (1.4.35-bl6) · NOT YET FLASHED · 2026-08-25 · S3] BMBT "select a device" is a no-op when only one phone is paired
+### B10. [FIX SHIPPED IN 1.4.35-bl6 · NOT YET VERIFIED ON HARDWARE · 2026-08-27 · S3] BMBT "select a device" is a no-op when only one phone is paired
 
 `ui/bmbt.c:3541` only raises `UI_EVENT_INITIATE_CONNECTION` when
 `context->bt->activeDevice.deviceIndex != selectedDeviceId`. On disconnect,
