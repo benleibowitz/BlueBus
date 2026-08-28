@@ -57,6 +57,12 @@ Output hex: `firmware/application/dist/application/production/application.produc
   FT231X stays enumerated across the reboot, so `/dev/ttyUSB0` persists. The power-cycle
   dance above is only needed when the app is **already dead or unreachable** — if the CLI
   answers `VERSION`, use `BOOTLOADER` instead.
+  **The latch self-clears — no need to check it.** `main.c:150` calls
+  `ConfigSetBootloaderMode(0x00)` unconditionally just before the event loop ("valid boot"),
+  so any app that reaches the CLI has already cleared `0x07`. If the app answers after a
+  flash, the next power-up will boot normally. You cannot read `0x07` back anyway:
+  `GET BYTE` enforces `>= CONFIG_SETTING_START_ADDRESS` (`0x0F`, `ui/cli.c:630`), and the
+  flag sits below that.
 - EEPROM survives a flash — serial, UI mode, and all `SET` settings persist across `-blN`
   bumps. `strings` can't find the version in the ELF (PIC24 packs program-space strings);
   confirm a flash took via on-device `VERSION`, or by build-chain mtimes.
