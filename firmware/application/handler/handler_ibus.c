@@ -1098,7 +1098,19 @@ void HandlerIBusIKESpeedRPMUpdate(void *ctx, uint8_t *pkt)
                 IBusCommandGMDoorCenterLockButton(context->ibus);
             } else {
                 IBusCommandGMDoorLockAll(context->ibus);
-                context->gmState.lockState = HANDLER_ZKE_LOCK_STATE_LOCKING;
+                // Only the ZKE5 has the dedicated driver-door motor (MVRFT)
+                // that the IBusCommandGMDoorLockDriver() follow-up drives.
+                // That command emits the bare ZKE5 job {0x0C, 0x47, 0x01},
+                // which a ZKE3/ZKE4 would parse as sub-module 0x47 / job 0x01
+                // -- an arbitrary diagnostic job on the body module. Match the
+                // ZKE5 test IBusCommandGMDoorLockAll() itself uses to pick its
+                // payload, so an unidentified vehicleType (0x00, e.g. after a
+                // VIN reset) cannot arm the follow-up either.
+                if (context->ibus->vehicleType == IBUS_VEHICLE_TYPE_E46 ||
+                    context->ibus->vehicleType == IBUS_VEHICLE_TYPE_E8X
+                ) {
+                    context->gmState.lockState = HANDLER_ZKE_LOCK_STATE_LOCKING;
+                }
             }
             context->gmState.doorsLocked = 1;
             context->gmState.unlockState = HANDLER_ZKE_UNLOCK_STATE_OFF;
@@ -1812,6 +1824,15 @@ void HandlerIBusPDCStatus(void *ctx, uint8_t *pkt)
 void HandlerIBusRedundantData(void *ctx, uint8_t *pkt)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
+    // The GM is a second source for this frame alongside the LM, so the length
+    // is no longer implied by the sender. The VIN read below reaches DB5
+    // (index 8) and the last data byte sits at index IBUS_PKT_LEN, so a shorter
+    // frame would compare against the checksum and whatever follows it. That
+    // reads as a VIN change and wipes the vehicle/GM/LM identity out of EEPROM,
+    // which survives a flash -- so drop anything too short to hold a VIN.
+    if (pkt[IBUS_PKT_LEN] < 0x08) {
+        return;
+    }
     uint8_t currentVehicleId[5] = {};
     ConfigGetVehicleIdentity(currentVehicleId);
     uint8_t vehicleId[] = {
