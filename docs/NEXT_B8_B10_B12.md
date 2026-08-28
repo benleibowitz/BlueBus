@@ -106,7 +106,7 @@ as expected.
 |---|---|
 | **B12** header goes to "No Device" on disconnect | ✅ **PASS** (in car) |
 | Reconnect machinery alive (positive control) | ✅ **PASS** — see below |
-| **B8** discriminating test | ⏳ **NOT YET RUN** — see the warning below |
+| **B8** discriminating test | ✅ **PASS** (second run — see below) |
 | **B10** on-screen Devices tap | ⏳ not tested |
 | Pairing **timeout** → `BT: Pairing Error`? | ⏳ not tested — the one open question |
 | **B14** poison byte (`GET BYTE 64`) | `0x00` before *and* after the flash — **not armed on this unit** |
@@ -127,7 +127,32 @@ yet cover the `LINK_BACK_ACL` path, which needs a link-back rather than a fresh 
 > (`handler_common.h:48`) and the attempt lands on every *other* tick — the intervening tick is
 > consumed by the `btStatus == HANDLER_BT_STATUS_CONNECTING` early-return at `handler_bt.c:447`.
 
-### ⚠️ Do not record B8 as verified — the discriminating test has not been run
+### ✅ B8 discriminating test — PASS (second run, same session)
+
+Sequence: phone connected → **Pairing Mode on** (phone disconnects) → **Pairing Mode off**, with
+nothing paired → phone Bluetooth **off** → 2-minute capture.
+
+That entry latched the `-bl5` sentinel by *two* routes (`HandlerUICloseConnection`,
+`handler.c:107`, and `PAIRING_STATUS(ON)`, `handler_bt.c:608`), and the toggle-off fires **no**
+BM83 status event, so on `-bl5` nothing could have cleared it — the scan timer would have stood
+down until a reboot.
+
+Result: **5 link-back frames** at 787387 / 797812 / 808238 / 818665 / 829093 ms — the same
+10.425–10.428 s cadence. On `-bl5` this capture is empty. Log:
+`~/bluebus-capture-20260827-b8-verified.log`.
+
+**Bonus confirmation:** `DEBUG: BT: Standby On` appears 5×, once per attempt — the
+`handler_bt.c:917` standby re-arm branch is executing. That is the gate described above as
+unable to self-rescue on `-bl5` (it was blocked by the very latch it needed to clear). So the
+run exercises two of the three converted gates, and demonstrates that
+`BM83CommandPairingDisable` (`bt_bm83.c:349`) does set `discoverable = OFF` synchronously —
+the mechanism the whole fix rests on.
+
+**Still open:** the **timeout** path. Toggling Pairing Mode off is not the same as letting it
+expire; only the latter exercises the `LINK_STATE_STANDBY` gap. Enter Pairing Mode and walk
+away, then check for `BT: Pairing Error`.
+
+### Superseded — why the first run did not count
 
 The capture above proves the reconnect path works on `-bl6`, but **`-bl5` would very likely have
 behaved identically**, because the B8 sentinel was never latched: the unit was flashed (a reboot,

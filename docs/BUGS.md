@@ -697,7 +697,7 @@ patchiness returns; if it does, check `BM83 Max Link DB` in `GET ERR` before doi
 
 ---
 
-### B8. [FIXED IN TREE (1.4.35-bl6) · NOT YET FLASHED · 2026-08-25 · S2] Auto-reconnect machinery is permanently disarmed by a *successful* pairing (`btSelectedDevice` stuck at `NONE`)
+### B8. [FIX VERIFIED IN CAR · 1.4.35-bl6 · 2026-08-27 · S2] Auto-reconnect machinery is permanently disarmed by a *successful* pairing (`btSelectedDevice` stuck at `NONE`)
 
 **Symptom (user report, 2026-08-23):** every so often Bluetooth drops (or fails to connect)
 and nothing recovers it short of clearing pairings + restarting BT on the iPhone + re-pairing
