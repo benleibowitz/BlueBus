@@ -897,7 +897,7 @@ the freed slot. Removing the unregister call eliminates this for free.
 
 ---
 
-### B12. [FIXED IN TREE (1.4.35-bl6) · NOT YET FLASHED · 2026-08-25 · S3] BMBT header claims a connected device whenever device 0 has a name — connection state is never checked
+### B12. [FIX VERIFIED IN CAR · 1.4.35-bl6 · 2026-08-27 · S3] BMBT header claims a connected device whenever device 0 has a name — connection state is never checked
 
 **This is why the user's screen said "connected to Ben's iPhone" while the phone disagreed.**
 It is a display defect, **not** evidence of stale connection state in RAM — do not use that

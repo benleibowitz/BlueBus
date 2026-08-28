@@ -94,6 +94,59 @@ reconnect path, so they're worth doing in one pass with one bench session.
 
 ---
 
+## Bench/car results — 2026-08-27, `1.4.35-bl6` flashed
+
+Flashed in-car over USB via the `BOOTLOADER` latch path. `VERSION` confirms `1.4.35-bl6`;
+EEPROM survived (UI mode and settings intact). Post-flash `GET ERR`: all traps 0, `IBus TX
+Overflows/Abandons: 0`. `--start` booted the app on its own, contrary to the CLAUDE.md warning
+that a headless flash strands the unit in the bootloader — build date still stale at `23/26`,
+as expected.
+
+| Check | Result |
+|---|---|
+| **B12** header goes to "No Device" on disconnect | ✅ **PASS** (in car) |
+| Reconnect machinery alive (positive control) | ✅ **PASS** — see below |
+| **B8** discriminating test | ⏳ **NOT YET RUN** — see the warning below |
+| **B10** on-screen Devices tap | ⏳ not tested |
+| Pairing **timeout** → `BT: Pairing Error`? | ⏳ not tested — the one open question |
+| **B14** poison byte (`GET BYTE 64`) | `0x00` before *and* after the flash — **not armed on this unit** |
+
+**B12 also closed a design caveat.** The header showed the phone's name while connected, which
+means `ACL_CONN` really does arrive and `activeDevice.status` really is set in the ordinary BM83
+flow. That was the "set side" question left open at the bottom of this document. It does *not*
+yet cover the `LINK_BACK_ACL` path, which needs a link-back rather than a fresh connect.
+
+**Positive control (3.5 min capture, phone Bluetooth off throughout).** BlueBus emitted **19**
+`BM83_CMD_PROFILES_LINK_BACK` frames —
+`AA 00 0A 17 05 FF 06 17 D1 BA 75 79 4C F9` = cmd `0x17`, `LINK_BACK_MAC_ID`,
+`PROFILES_A2DP_HF`, MAC little-endian `4C7975BAD117` (the iPhone). First one fired 52 ms after
+`BT: Device Disconnected` (the `handler_bt.c:445` path), then every **10.42–10.43 s**.
+
+> **Cadence correction:** the test plan below predicts "roughly every 5 s". Observed is
+> **~10.43 s**, and that is correct, not a fault. `HANDLER_INT_DEVICE_SCAN` is 5000 ms
+> (`handler_common.h:48`) and the attempt lands on every *other* tick — the intervening tick is
+> consumed by the `btStatus == HANDLER_BT_STATUS_CONNECTING` early-return at `handler_bt.c:447`.
+
+### ⚠️ Do not record B8 as verified — the discriminating test has not been run
+
+The capture above proves the reconnect path works on `-bl6`, but **`-bl5` would very likely have
+behaved identically**, because the B8 sentinel was never latched: the unit was flashed (a reboot,
+which resets the cursor to `0`) and then simply reconnected. No pairing, and no entry into
+Pairing Mode. The precondition this document already warns about was not met.
+
+**To actually discriminate**, with the phone connected: enter **Pairing Mode** from the Devices
+menu (this is what fired `CLOSE_CONNECTION` and latched `NONE` on `-bl5`), pair **nothing**,
+then either toggle it back off *or* let it expire — the two paths test different code — and then
+leave the phone's Bluetooth off and watch. Link-back frames resuming = B8 fixed. Letting it
+expire also answers the timeout question in the same run: no `BT: Pairing Error` line means the
+`LINK_STATE_STANDBY` gap is real.
+
+Also seen in the capture, unrelated and expected: one
+`WARNING: BT: Music Control 05 - AVRCP link unopened` + `Command 04 NAK: 01` pair — that is
+**B7/H1**, still open, matching the pre-flash counters (`Music Cmd w/o AVRCP: 4`, `NAKs: 4`).
+
+---
+
 ## B8 — reconnect machinery disarmed by a successful pairing
 
 **Mechanism.** `BM83_DATA_BTM_STATUS_PAIRING_ON` (`lib/bt/bt_bm83.c:879-884`) fires
