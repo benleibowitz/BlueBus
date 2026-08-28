@@ -1,8 +1,45 @@
 # Handoff — B7/H1: AVRCP half-connection (A2DP up, control channel down)
 
-**Status 2026-08-28:** recovery watchdog **implemented and built as `1.4.35-bl7`**, *not yet
-flashed or verified in the car*. Read `docs/BUGS.md` B7 for the full history; this file is the
-"pick it up cold" summary.
+**Status 2026-08-28 (post-rebase):** recovery watchdog **implemented and building as
+`1.4.40-bl8`** on branch `fix/b7-avrcp-watchdog`. *Not flashed. Not verified in the car.
+Nobody has ever seen this code run.* Read `docs/BUGS.md` B7 for the full history; this file is
+the "pick it up cold" summary.
+
+> ### Read this before you touch anything
+>
+> **The device is NOT running this branch.** It is running `1.4.40-bl7` from `master` — the
+> upstream 1.4.40 sync, which contains none of the B7 work. To test B7 you must build and
+> flash this branch. `VERSION` must read `1.4.40-bl8`; if it reads `-bl7` you are testing the
+> wrong firmware and every result below is meaningless.
+>
+> **This branch was rebased onto `master` on 2026-08-28** and has not been re-reviewed since.
+> It was written against `1.4.35`, and originally called itself `-bl7` — a tag the upstream
+> sync has since taken *and flashed*. It is now `-bl8`. Watch for that number in stale notes.
+>
+> **One merge hazard already bit and was fixed by hand:** `lib/config.h` auto-merged *wrongly*.
+> Both sides made the identical `-bl6` -> `-bl7` edit, so git accepted it silently and produced
+> a second build calling itself `1.4.40-bl7`. `git merge-tree` reported no conflict. If you
+> rebase this branch again, **re-check `FIRMWARE_FORK_TAG` by eye** — a clean merge is not
+> evidence the version is right.
+>
+> **What the rebase did and did not touch.** Only `docs/CHANGELOG.md` conflicted.
+> `handler_bt.c`, `handler_common.h` and `config.h` auto-merged. The watchdog body came
+> through intact, and its stand-downs read `bt->callStatus` / `bt->scoStatus` — BT-layer
+> struct fields, *not* the `HandlerBTCallStatus` function that upstream's `1d0946d` call-volume
+> refactor re-signatured, so there is no semantic drift there. EEPROM `0xA9` does not collide
+> with the `0xA2`-`0xA8` block on master. Builds clean under `-Werror -Wall`. **A clean build
+> is the only verification that has been done.**
+>
+> **Baseline counters on the device as of the `-bl7` flash** (EEPROM survives flashing, so
+> these are what you will see before you reset anything): `BM83 Music Cmd w/o AVRCP: 11`,
+> `BM83 Command NAKs: 11 (Last: 04 -> 01)`, `BM83 AVRCP Recoveries` absent (the `-bl7` build
+> has no such counter). Those 11s are **real accumulated evidence that the half-link happens on
+> this unit** — do not read them as noise, and capture them before `RESET BT` zeroes them.
+>
+> **Do not implement the AVRCP -> CDC decoupling.** An earlier version of this handoff ranked
+> it as the higher-leverage half of the fix. It does not exist: `cdChangerFunction` only ever
+> echoes the RAD's own CDC command (`lib/ibus.c:826-833`), and the `39 00 82` frame cited as
+> evidence was boot state. That correction is already reflected below.
 
 Unit: Serial 8852, HW rev **2** (⇒ **BM83**, not BC127), UI mode Navigation (BMBT), E38,
 one paired phone (iPhone, PDL index 0, MAC `4C7975BAD117`).
@@ -45,7 +82,7 @@ the CDC, not evidence of AVRCP coupling. Do not implement that half.
 
 ## The three firmware blind spots
 
-1. ~~**No watchdog.**~~ **FIXED in `-bl7`** — see below. (The old note that the stub ran on
+1. ~~**No watchdog.**~~ **ADDRESSED on this branch, unflashed (`-bl8`)** — see below. (The old note that the stub ran on
    `avrcpRegisterStatusNotifierTimerId` was also wrong: that id belongs to
    `HandlerTimerBTBM83AVRCPManager` (`handler_bt.c:153`). The stub was never registered and had
    no prototype — unreachable dead code.)
@@ -64,7 +101,7 @@ the CDC, not evidence of AVRCP coupling. Do not implement that half.
 `BM83ProcessEventReportLinkBackStatus` (`:1439-1466`) — note that path never touches
 `avrcpId`.
 
-## What shipped in `1.4.35-bl7`
+## What is on this branch (`1.4.40-bl8`, unflashed)
 
 `HandlerTimerBTBM83AVRCPWatchdog` (`handler/handler_bt.c`), replacing the dead
 `HandlerTimerBTBM83AVRCPPlaybackState`. Registered BM83-only alongside the other BM83 timers
@@ -88,7 +125,9 @@ the CDC, not evidence of AVRCP coupling. Do not implement that half.
 
 1. `SET LOG BT ON` (persists to EEPROM — arm before the drive).
 2. **Capture `GET ERR` first**, then `RESET BT` to zero the counters.
-3. Flash `-bl7` (see CLAUDE.md — `BOOTLOADER` latch path, no power-cycle needed).
+3. Build this branch and flash `-bl8` (see CLAUDE.md — `BOOTLOADER` latch path, no
+   power-cycle needed). Confirm `VERSION` reads `1.4.40-bl8` before trusting any result;
+   the build date stays stale and is never proof of a flash.
 4. Cold start the car with the phone in range; repeat over several drives.
 
 Two distinct passes to look for:
