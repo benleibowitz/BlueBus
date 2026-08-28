@@ -7,7 +7,50 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
-## 1.4.35-bl6 — flashed 2026-08-27 (current)
+## 1.4.40-bl7 — built 2026-08-28, NOT YET FLASHED
+Upstream sync: cherry-picks Ted's 10 commits from `b7ccd83..upstream/master` (2026-07-09 →
+2026-08-16) onto the fork, in order and commit-by-commit so any single one can be reverted
+in isolation. `FIRMWARE_VERSION_PATCH` moves 35 → 40 with upstream; no EEPROM migration was
+needed (upstream's `config.h` additions are setting *values*, not addresses, so the fork's
+breadcrumb bytes at `0xA2`–`0xA8` are untouched and stored settings stay valid).
+
+Nothing here is verified in car yet. Build is clean under `-Werror -Wall`.
+
+- **UPSTREAM** `9b58b56` menu_singleline configs out of order (MID single-line cosmetics).
+- **UPSTREAM** `ecb70cf` Door-lock state machine — adds a `lockState` field and
+  `IBusCommandGMDoorLockDriver()` (ZKE5 `LOCK_DRIVER` diagnostic job) to fix the driver door
+  not locking on GM5. **Cannot fire on this car:** `lockState` is only set to `LOCKING` in the
+  non-E38 branch of `HandlerIBusIKESpeedRPMUpdate` (`handler_ibus.c:1101`), and E38 takes
+  `IBusCommandGMDoorCenterLockButton` instead. Runs parallel to — and does not write — the
+  fork's `doorsLocked`, so the B6 guards are unaffected.
+- **UPSTREAM** `1d0946d` Call-volume refactor — skips volume changes while call mode is
+  active (E8x call-volume offset). Changes the `HandlerBTCallStatus` signature.
+- **UPSTREAM** `d4fd7e9` KL-99 timeout — drop KL-99 if the radio goes quiet for 60 s so the
+  unit can sleep. Relevant to this fork's power-off path; some radios never send a final
+  stop-playing command.
+- **UPSTREAM** `f71c38e` R5x GM/LM combo module fixes (Mini). Also a **prerequisite refactor**
+  for the later park-lamp work: renames `IBUS_CMD_LCM_{REQ,RESP}_REDUNDANT_DATA` →
+  `IBUS_CMD_{REQ,RESP}_REDUNDANT_DATA` and `IBUS_EVENT_LCM_REDUNDANT_DATA` →
+  `IBUS_EVENT_REDUNDANT_DATA`, and adds the `IBUS_LM_ZKEBC1`/`ZKEBC1RD` IDs that
+  `IBUS_LM_LM2_83` builds on. All fork references to the old names were upstream-original
+  lines, so the rename carried cleanly — confirmed by the `-Werror` build, not just the merge.
+- **UPSTREAM** `2b5596e` LM2_83 ident + rear park lamps as a comfort option (Marko Dujović).
+- **UPSTREAM** `cdef64d` Write PDC distance from the NAVE source address.
+- **UPSTREAM** `4ebccfb` Front + rear parking-lamp verbiage, ported to the single-line UI.
+- **UPSTREAM** `3d4ef64` Fix rear parking lamps & LM IDs; bumps `FIRMWARE_VERSION_PATCH` to 40.
+- **UPSTREAM** `79f1f6c` UOM/value conversions — KM→MI and C→F helpers in `utils.c`, vehicle
+  config requested more often, and `BMBTIBusVehicleConfig` moved to
+  `HandlerIBusIKEVehicleConfig` (−103 lines from `bmbt.c`). Touches the BMBT header
+  temperature/speed path — **verify °C/°F and mi/km read correctly after flashing.**
+
+**No fork guard commits were added.** The upstream lock/unlock jobs that looked unguarded are
+already gated by vehicle type at their trigger sites: the GM5 `UnlockHigh`/`UnlockAll` calls
+(`handler_ibus.c:929`, `:970`) sit inside `E46 || E8X` branches, and E38 routes to the
+central-lock toggle in both the POS_0 and POS_1 paths. Adding a `CONFIG_GM_VARIANT` guard would
+have been dead code on E38 and could have broken comfort unlock on E46/E8x when the GM variant
+is not yet identified.
+
+## 1.4.35-bl6 — flashed 2026-08-27
 BT reconnect + device-identity cluster: B8, B10 and B12. **B8 and B12 are verified in car;
 B10 shipped unverified** — its tap-gate code has never been exercised on hardware, and its
 `menu_singleline.c` half (CD53/MID) cannot be tested on this unit at all, which runs BMBT.
