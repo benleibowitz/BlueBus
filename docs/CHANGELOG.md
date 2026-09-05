@@ -7,7 +7,7 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
-## 1.4.40-bl9 — built 2026-08-28, NOT YET FLASHED, NOT YET BUILT-VERIFIED IN CAR
+## 1.4.40-bl9 — flashed 2026-09-05 (current), NOT YET VERIFIED IN CAR
 B7/H1 AVRCP half-connection recovery. Rebased onto the 1.4.40 sync; it was written against
 1.4.35 and originally called itself `-bl7`, which the upstream sync has since taken. It was
 then built once as `-bl8`, but a code review changed the watchdog's semantics before that hex
@@ -58,7 +58,7 @@ appears, or the watchdog will never arm. See `docs/NEXT_B7_H1.md`.
 
 Open items for whoever picks this up are in `docs/NEXT_B7_H1.md` — read it before flashing.
 
-## 1.4.40-bl7 — flashed 2026-08-28 (current)
+## 1.4.40-bl7 — flashed 2026-08-28, superseded by `-bl9` on 2026-09-05
 Flashed as a single step rather than incrementally, so a regression here spans five
 subsystems — revert candidates are the individual cherry-picks, listed below.
 Post-flash bench state (before any drive test): all trap counters 0, last reset

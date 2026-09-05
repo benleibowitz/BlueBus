@@ -1,18 +1,23 @@
 # Handoff — B7/H1: AVRCP half-connection (A2DP up, control channel down)
 
-**Status 2026-08-28 (post-review):** recovery watchdog **implemented and building as
-`1.4.40-bl9`** on branch `fix/b7-avrcp-watchdog`. *Not flashed. Not verified in the car.
-Nobody has ever seen this code run.* A code review before the first flash changed the
-watchdog's semantics in two ways (see "What is on this branch"), so the briefly-built `-bl8`
-hex was retired unflashed and the tag moved to `-bl9`. Read `docs/BUGS.md` B7 for the full history; this file is
-the "pick it up cold" summary.
+**Status 2026-09-05 (flashed):** recovery watchdog **flashed to the bench unit as
+`1.4.40-bl9`** from branch `fix/b7-avrcp-watchdog` (commit `1a2945d`). *Running on the
+device, but not yet verified in the car — no drive has exercised it.* A code review before
+the first flash changed the watchdog's semantics in two ways (see "What is on this branch"),
+so the briefly-built `-bl8` hex was retired unflashed and the tag moved to `-bl9`. Read
+`docs/BUGS.md` B7 for the full history; this file is the "pick it up cold" summary.
 
 > ### Read this before you touch anything
 >
-> **The device is NOT running this branch.** It is running `1.4.40-bl7` from `master` — the
-> upstream 1.4.40 sync, which contains none of the B7 work. To test B7 you must build and
-> flash this branch. `VERSION` must read `1.4.40-bl9`; if it reads `-bl7` you are testing the
-> wrong firmware and every result below is meaningless.
+> **The device IS running this branch as of 2026-09-05.** `VERSION` reads `1.4.40-bl9`, and
+> `GET ERR` shows the `BM83 AVRCP Recoveries` line, which only exists in this build — that
+> line's presence is the quickest proof you are on the right firmware. If `VERSION` reads
+> `-bl7` (the upstream 1.4.40 sync, which contains none of the B7 work), something reflashed
+> the unit and every result below is meaningless.
+>
+> **Armed for the drive on 2026-09-05:** `SET LOG BT ON` is set, all `GET ERR` counters were
+> zeroed with `RESET BT`, and autoplay is ON (`GET BYTE 40` = `0x01`) — so the silent-car
+> variant will self-arm through the autoplay path without a button press.
 >
 > **This branch was rebased onto `master` on 2026-08-28** and has not been re-reviewed since.
 > It was written against `1.4.35`, and originally called itself `-bl7` — a tag the upstream
@@ -31,13 +36,15 @@ the "pick it up cold" summary.
 > struct fields, *not* the `HandlerBTCallStatus` function that upstream's `1d0946d` call-volume
 > refactor re-signatured, so there is no semantic drift there. EEPROM `0xA9` does not collide
 > with the `0xA2`-`0xA8` block on master. Builds clean under `-Werror -Wall`. **A clean build
-> is the only verification that has been done.**
+> and a successful flash are the only verification that has been done — no drive yet.**
 >
-> **Baseline counters on the device as of the `-bl7` flash** (EEPROM survives flashing, so
-> these are what you will see before you reset anything): `BM83 Music Cmd w/o AVRCP: 11`,
-> `BM83 Command NAKs: 11 (Last: 04 -> 01)`, `BM83 AVRCP Recoveries` absent (the `-bl7` build
-> has no such counter). Those 11s are **real accumulated evidence that the half-link happens on
-> this unit** — do not read them as noise, and capture them before `RESET BT` zeroes them.
+> **Counters read off the device immediately before the `-bl9` flash** (2026-09-05, after a
+> week on `-bl7`): `BM83 Music Cmd w/o AVRCP: 50`, `BM83 Command NAKs: 49 (Last: 04 -> 01)`,
+> `BM83 Max Link DB: 0`, `IBus TX Overflows/Abandons: 0`. They were 11/11 at the `-bl7` flash
+> on 2026-08-28, so the half-link fault fired ~39 more times in a week — **strong, current
+> evidence the bug is live and frequent on this unit**, and a good reason to expect the
+> watchdog to get exercised quickly. All counters were zeroed with `RESET BT` after the flash,
+> so a fresh drive starts from 0.
 >
 > **Do not implement the AVRCP -> CDC decoupling.** An earlier version of this handoff ranked
 > it as the higher-leverage half of the fix. It does not exist: `cdChangerFunction` only ever
@@ -85,7 +92,7 @@ the CDC, not evidence of AVRCP coupling. Do not implement that half.
 
 ## The three firmware blind spots
 
-1. ~~**No watchdog.**~~ **ADDRESSED on this branch, unflashed (`-bl9`)** — see below. (The old note that the stub ran on
+1. ~~**No watchdog.**~~ **ADDRESSED, flashed as `-bl9` on 2026-09-05** — see below. (The old note that the stub ran on
    `avrcpRegisterStatusNotifierTimerId` was also wrong: that id belongs to
    `HandlerTimerBTBM83AVRCPManager` (`handler_bt.c:153`). The stub was never registered and had
    no prototype — unreachable dead code.)
@@ -104,7 +111,7 @@ the CDC, not evidence of AVRCP coupling. Do not implement that half.
 `BM83ProcessEventReportLinkBackStatus` (`:1439-1466`) — note that path never touches
 `avrcpId`.
 
-## What is on this branch (`1.4.40-bl9`, unflashed)
+## What is on this branch (`1.4.40-bl9`, flashed 2026-09-05)
 
 `HandlerTimerBTBM83AVRCPWatchdog` (`handler/handler_bt.c`), replacing the dead
 `HandlerTimerBTBM83AVRCPPlaybackState`. Registered BM83-only alongside the other BM83 timers
@@ -185,11 +192,17 @@ the CDC, not evidence of AVRCP coupling. Do not implement that half.
 
 ## How to verify the fix
 
-1. `SET LOG BT ON` (persists to EEPROM — arm before the drive).
-2. **Capture `GET ERR` first**, then `RESET BT` to zero the counters.
-3. Build this branch and flash `-bl9` (see CLAUDE.md — `BOOTLOADER` latch path, no
-   power-cycle needed). Confirm `VERSION` reads `1.4.40-bl9` before trusting any result;
-   the build date stays stale and is never proof of a flash.
+**Steps 1-3 were completed on 2026-09-05** — the unit is flashed, logging is armed and the
+counters are zeroed. Pick up at step 4.
+
+1. ~~`SET LOG BT ON`~~ (done — persists to EEPROM, survives power cycles).
+2. ~~**Capture `GET ERR` first**, then `RESET BT`~~ (done — pre-flash numbers are in the
+   callout at the top of this file).
+3. ~~Build this branch and flash `-bl9`~~ (done — `BOOTLOADER` latch path worked headless,
+   `Could not write build date` as expected, then `App Started`). `VERSION` reads
+   `1.4.40-bl9`; the build date stays stale and is never proof of a flash. Quickest
+   re-check that the right build is on there: `GET ERR` shows a `BM83 AVRCP Recoveries`
+   line, which `-bl7` does not have.
 4. Cold start the car with the phone in range; repeat over several drives.
 5. **If the symptom appears as dead buttons rather than silence, press next/prev.** The
    watchdog arms on a failed transport command, not on `avrcpId` alone. The silent-car variant

@@ -564,7 +564,7 @@ note) cross-referencing this entry.
 
 ---
 
-### B7. [RECOVERY BUILT AS 1.4.40-bl9 · NOT YET FLASHED · 2026-08-28 · S2] All media transport dead after car start; survives ignition cycles; only clear-pairings + re-pair fixes it
+### B7. [RECOVERY FLASHED AS 1.4.40-bl9 · NOT YET VERIFIED IN CAR · 2026-09-05 · S2] All media transport dead after car start; survives ignition cycles; only clear-pairings + re-pair fixes it
 
 **Symptom (user-reported, 2026-07-09):** on starting the car, play/pause and prev/next were
 dead **everywhere** — both the CarPlay and BlueBus displays, every press including the first.
@@ -695,9 +695,10 @@ patchiness returns; if it does, check `BM83 Max Link DB` in `GET ERR` before doi
   (implement the empty `HandlerTimerBTBM83AVRCPPlaybackState` stub, cf. D2); and/or reset the
   BM83 across long ignition-off periods so stale module state can't persist for days.
 
-**RECOVERY WATCHDOG WRITTEN AND BUILT AS `1.4.40-bl9` (2026-08-28) — NOT YET FLASHED, NOT
-YET VERIFIED ON HARDWARE.** The bench unit is still running `1.4.40-bl7`, a different build
-that contains none of this.
+**RECOVERY WATCHDOG FLASHED AS `1.4.40-bl9` (2026-09-05) — RUNNING, BUT NOT YET VERIFIED IN
+THE CAR.** No drive has exercised it. The pre-flash counters had reached
+`Music Cmd w/o AVRCP: 50` / `NAKs: 49` (up from 11/11 a week earlier on `-bl7`), so the fault
+is live and frequent on this unit; all counters were zeroed with `RESET BT` after the flash.
 
 `HandlerTimerBTBM83AVRCPWatchdog` (`handler/handler_bt.c`, replacing the dead
 `HandlerTimerBTBM83AVRCPPlaybackState` stub) runs every 1 s on BM83 units only. It has two
