@@ -209,7 +209,16 @@ counters are zeroed. Pick up at step 4.
    arms itself through the autoplay path, but a link that streams audio with dead buttons will
    sit untouched until something is pressed — by design. Either way the sequence to expect is
    a `BT: Music Control %02X - AVRCP link unopened` line → ~15 s → `re-driving the link`.
-   Check `SET AUTOPLAY` first: with autoplay off, only a press can arm it.
+   Autoplay is currently **ON** on this unit (`GET BYTE 40` = `0x01`; there is no
+   `SET AUTOPLAY` CLI command — it lives at EEPROM `0x40` and is set from the menu), so the
+   silent-car variant self-arms. Re-check that byte if the unit is ever reconfigured.
+6. **Expect an audible dropout when it fires, and do not diagnose it as a new bug.** The
+   recovery deliberately tears the link down, so audio cuts and stays silent while the scan
+   timer reconnects — on the order of 10-20 s (`HANDLER_INT_DEVICE_SCAN` is 5000 ms with
+   every other tick eaten by the `CONNECTING` early-return, plus link-back and
+   `BT_CONNECTION_TIMEOUT_MS` 15000 ms as the backpressure). **Derived from the constants,
+   never measured — no drive has run this code.** If the real gap is much longer, or it
+   reconnects without audio, that is a finding worth writing down here.
 
 Two distinct passes to look for:
 

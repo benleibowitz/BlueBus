@@ -696,9 +696,24 @@ patchiness returns; if it does, check `BM83 Max Link DB` in `GET ERR` before doi
   BM83 across long ignition-off periods so stale module state can't persist for days.
 
 **RECOVERY WATCHDOG FLASHED AS `1.4.40-bl9` (2026-09-05) — RUNNING, BUT NOT YET VERIFIED IN
-THE CAR.** No drive has exercised it. The pre-flash counters had reached
-`Music Cmd w/o AVRCP: 50` / `NAKs: 49` (up from 11/11 a week earlier on `-bl7`), so the fault
-is live and frequent on this unit; all counters were zeroed with `RESET BT` after the flash.
+THE CAR.** No drive has exercised it. All counters were zeroed with `RESET BT` after the
+flash, so anything you read now accumulated post-`-bl9`.
+
+**How to read `Music Cmd w/o AVRCP` — it counts commands, not episodes.**
+`BM83CommandMusicControl` (`lib/bt/bt_bm83.c:306-313`) increments it on *every* `Music_Control`
+issued while `avrcpId == 0`, so one episode of a driver jabbing next/prev five times counts
+five. Do not read the raw number as a count of half-link events; it is a chronic-ness
+indicator, nothing finer. `BM83 AVRCP Recoveries` (`0xA9`) is the per-episode counter — the
+ratio between the two is the only way to tell "one bad link, lots of presses" from "the fault
+keeps recurring."
+
+**Observed rate, and why it is not a `-bl7` regression (2026-09-05).** Readings on this unit:
+`4` on 2026-08-27, `11` at the `-bl7` flash on 2026-08-28, `50` immediately before the `-bl9`
+flash on 2026-09-05. That is ~5/day across the eight days on the upstream 1.4.40 sync versus
+~7/day the day before it. Same order, so the sync did not make the half-link more frequent —
+worth knowing, because "did the upstream merge break this?" is otherwise the obvious
+suspicion. The practical consequence is that the fault is frequent enough to exercise the
+watchdog within a drive or two, so verification should take days, not weeks.
 
 `HandlerTimerBTBM83AVRCPWatchdog` (`handler/handler_bt.c`, replacing the dead
 `HandlerTimerBTBM83AVRCPPlaybackState` stub) runs every 1 s on BM83 units only. It has two
