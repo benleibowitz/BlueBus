@@ -242,6 +242,20 @@ clearing` means the wedge branch fired. Also compare the counters: `BM83 AVRCP R
 (`0xA9`) can only ever be ≤ `BM83 Music Ctrl w/o AVRCP` (`0xA2`) now, so `0xA2` climbing with
 `0xA9` at 0 means the fault is being seen but the debounce or the cap is swallowing it.
 
+**Weak positive control on the instrumentation (2026-09-05).** Hours after the `-bl9` flash a
+CarPlay head unit stopped connecting, and `-bl9` was the obvious suspect. Across the whole
+failure the counters stayed flat at `Music Cmd w/o AVRCP: 7` / `NAKs: 7` / `AVRCP Recoveries: 0`
+and none of the three warnings above appeared. The cause turned out to be a half-seated
+connector on the CarPlay unit, disturbed during unrelated interior-panel work; reseating it
+fixed it. Two things worth keeping:
+- **The counters and warnings correctly read zero through a real, unrelated fault.** That is
+  only weak evidence — it shows they don't fire spuriously, not that they fire when they should
+  — but it is the one on-hardware signal we have until a genuine half-link occurs.
+- **`LogWarning` is ungated** (`lib/log.c:230-238` — no `ConfigGetLog` check), so the absence of
+  those three lines is real evidence, not a logging-configuration artifact. Worth remembering
+  before dismissing a quiet capture as "logging must be off".
+- Timing coincidence is not causation: check what *physically* changed before blaming the flash.
+
 ## Traps that cost time in past sessions
 
 - **The BMBT header is not a connection signal** — fixed in `-bl6` (B12), so it is trustworthy
