@@ -155,6 +155,11 @@ void HandlerBTInit(HandlerContext_t *context)
             context,
             HANDLER_INT_BT_AVRCP_UPDATER
         );
+        TimerRegisterScheduledTask(
+            &HandlerTimerBTBM83AVRCPWatchdog,
+            context,
+            HANDLER_INT_BT_AVRCP_WATCHDOG
+        );
         context->bm83PowerStateTimerId = TimerRegisterScheduledTask(
             &HandlerTimerBTBM83ManagePowerState,
             context,
@@ -844,7 +849,9 @@ void HandlerBTBM83CommandNAK(void *ctx, uint8_t *data)
  *     Description:
  *         Persist a breadcrumb when a music control command is issued
  *         without an open AVRCP link, so a "buttons dead but audio fine"
- *         episode is diagnosable after the fact via `GET ERR` (BUGS.md B7)
+ *         episode is diagnosable after the fact via `GET ERR` (BUGS.md B7).
+ *         This is also the corroborating signal the AVRCP watchdog waits on:
+ *         it is the moment the fault becomes user-visible.
  *     Params:
  *         void *ctx - The context provided at registration
  *         uint8_t *data - The music control action
@@ -853,6 +860,8 @@ void HandlerBTBM83CommandNAK(void *ctx, uint8_t *data)
  */
 void HandlerBTBM83MusicControlNoAVRCP(void *ctx, uint8_t *data)
 {
+    HandlerContext_t *context = (HandlerContext_t *) ctx;
+    context->btAvrcpFaultSeen = 1;
     ConfigSetInfoCounterIncrement(CONFIG_INFO_BT_MUSIC_NO_AVRCP_COUNTER);
 }
 
@@ -1164,20 +1173,145 @@ void HandlerTimerBTBM83AVRCPManager(void *ctx)
 
 
 /**
- * HandlerTimerBTBM83AVRCPPlaybackState()
+ * HandlerTimerBTBM83AVRCPWatchdog()
  *     Description:
- *         Request the current playback status and ensure that autplay is run
- *         correctly
+ *         Recover from a half-open link where A2DP is up but AVRCP is not, so
+ *         media transport is dead and — with autoplay on — the phone may never
+ *         start streaming at all, leaving the car silent on an unmuted input.
+ *         No other path notices: the "half-connected" guard in HandlerBTConnect()
+ *         only fires when all three profiles are down, and the scan timer
+ *         stands down entirely once bt->status is CONNECTED. See BUGS.md B7.
+ *
+ *         Tearing down a link is destructive, so avrcpId alone is *not* enough
+ *         to justify it: that flag only mirrors BTM status events, and a lost
+ *         AVRCP_CONN frame leaves it stale at zero on a working link (the same
+ *         reason BM83CommandMusicControl() no longer gates on it). We therefore
+ *         wait for btAvrcpFaultSeen — a Music_Control the driver actually
+ *         issued into a link with no AVRCP — before acting. That is the moment
+ *         the fault is real *and* user-visible, and it makes the "opened then
+ *         closed" case safe to treat identically to "never opened": in both, a
+ *         button press has already done nothing. The cost is that recovery
+ *         waits for one dead press; a driver who notices only via blank track
+ *         metadata gets no automatic recovery. That beats cutting audio
+ *         mid-song on a link that was fine.
+ *
+ *         Also handles the mirror-image wedge: every profile down but
+ *         bt->status stuck at CONNECTED, which strands the scan timer.
  *     Params:
  *         void *ctx - The context provided at registration
  *     Returns:
  *         void
  */
-void HandlerTimerBTBM83AVRCPPlaybackState(void *ctx)
+void HandlerTimerBTBM83AVRCPWatchdog(void *ctx)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
-    if (context->bt->activeDevice.avrcpId != 0) {
+    // Every ignition cycle gets a fresh recovery budget
+    if (context->ibus->ignitionStatus == IBUS_IGNITION_OFF) {
+        context->btAvrcpHalfLinkStamp = 0;
+        context->btAvrcpRecoveries = 0;
+        context->btAvrcpFaultSeen = 0;
+        return;
     }
+    if (context->bt->activeDevice.avrcpId != 0) {
+        // Healthy link. Clear the debounce and the fault flag - the latter must
+        // be dropped here rather than on AVRCP_CONN alone, so that the stale-flag
+        // self-heal in BM83ProcessEventAVCSpecificRsp() also disarms us.
+        // The budget deliberately stays spent until ignition off: now that a
+        // recovery costs a real dead button press to arm, a device that burns
+        // both attempts is one we cannot fix, and re-arming would only loop the
+        // link. See BUGS.md B7.
+        context->btAvrcpHalfLinkStamp = 0;
+        context->btAvrcpFaultSeen = 0;
+        return;
+    }
+    // Never fight a connection attempt, pairing mode, or an active call. Keep
+    // btAvrcpFaultSeen across these - a fault observed before a call is still a
+    // fault after it - but restart the debounce
+    if (
+        context->btStatus == HANDLER_BT_STATUS_CONNECTING ||
+        context->bt->status == BT_STATUS_CONNECTING ||
+        context->bt->discoverable == BT_STATE_ON ||
+        context->bt->callStatus != BT_CALL_INACTIVE ||
+        context->bt->scoStatus == BT_CALL_SCO_OPEN
+    ) {
+        context->btAvrcpHalfLinkStamp = 0;
+        return;
+    }
+    uint32_t now = TimerGetMillis();
+    if (context->bt->activeDevice.a2dpId == 0) {
+        // Nothing half-open, so no fault can be outstanding
+        context->btAvrcpFaultSeen = 0;
+        if (context->bt->activeDevice.hfpId != 0 ||
+            context->bt->status != BT_STATUS_CONNECTED
+        ) {
+            // A live profile remains, or the module already reported the link
+            // down and the scan timer owns the reconnect
+            context->btAvrcpHalfLinkStamp = 0;
+            return;
+        }
+        // Every profile is down yet bt->status never returned to DISCONNECTED.
+        // Only an all-zero state *plus* a disco event does that, so a lost
+        // HFP_DISCO or ACL_DISCO strands us here: the scan timer is gated shut
+        // on status (HandlerTimerBTScanDevices) and nothing else clears it.
+        // Reuse btAvrcpHalfLinkStamp - the two branches are mutually exclusive
+        // on a2dpId - but debounce longer, because LINK_BACK_ACL sets CONNECTED
+        // before any profile opens and a slow phone is legitimately bare here
+        if (context->btAvrcpHalfLinkStamp == 0) {
+            context->btAvrcpHalfLinkStamp = now;
+            return;
+        }
+        if ((now - context->btAvrcpHalfLinkStamp) < HANDLER_BT_LINK_WEDGE_TIMEOUT) {
+            return;
+        }
+        context->btAvrcpHalfLinkStamp = 0;
+        LogWarning("BT: Link stuck CONNECTED with no profiles - clearing");
+        BTClearMetadata(context->bt);
+        BTClearActiveDevice(context->bt);
+        // BTClearActiveDevice() only zeroes activeDevice; ungating the scan
+        // timer is the whole point, so drop bt->status by hand. No
+        // DEVICE_LINK_DISCONNECTED / DEVICE_DISCONNECTED event is raised on
+        // purpose: we are repairing bookkeeping for a link the module already
+        // tore down, not reporting a new disconnect. The only thing lost is the
+        // red TEL LED, which the reconnect's connected events restore anyway
+        context->bt->status = BT_STATUS_DISCONNECTED;
+        return;
+    }
+    if (context->btAvrcpFaultSeen == 0) {
+        // A2DP up, AVRCP reportedly down, but nothing has actually failed for
+        // the driver yet. Hold: avrcpId may simply be stale (see above), and
+        // the next inbound AVRCP frame will heal it
+        context->btAvrcpHalfLinkStamp = 0;
+        return;
+    }
+    if (context->btAvrcpHalfLinkStamp == 0) {
+        // Debounce: AVRCP routinely lags A2DP by a second or two on iOS
+        context->btAvrcpHalfLinkStamp = now;
+        return;
+    }
+    if ((now - context->btAvrcpHalfLinkStamp) < HANDLER_BT_AVRCP_HALF_LINK_TIMEOUT) {
+        return;
+    }
+    context->btAvrcpHalfLinkStamp = 0;
+    // Some devices simply never open AVRCP. Cap the retries so we degrade to
+    // "audio plays, buttons dead" rather than looping the link forever
+    if (context->btAvrcpRecoveries >= HANDLER_BT_AVRCP_MAX_RECOVERIES) {
+        return;
+    }
+    context->btAvrcpRecoveries++;
+    // Consume the corroboration: the next attempt has to be earned by a fresh
+    // dead press, or we would fire again 15s from now on no new evidence
+    context->btAvrcpFaultSeen = 0;
+    ConfigSetInfoCounterIncrement(CONFIG_INFO_BT_AVRCP_RECOVERY_COUNTER);
+    LogWarning("BT: AVRCP down with A2DP up - re-driving the link");
+    // Reset the metadata so we do not display the wrong data
+    BTClearMetadata(context->bt);
+    // Do *not* clear the active device here. Only a BTM status event can clear
+    // bt->status, so if the module ignores or NAKs the disconnect, zeroing
+    // a2dpId would stand this branch down while leaving the scan timer gated
+    // shut (status != DISCONNECTED). Leaving a2dpId set keeps us eligible to
+    // retry up to the cap, ACL_DISCO clears the device on the happy path, and
+    // the wedge branch above catches a teardown that only half completes.
+    BTCommandDisconnect(context->bt);
 }
 
 /**

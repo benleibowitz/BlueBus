@@ -42,5 +42,6 @@ void HandlerTimerBTBC127State(void *);
 void HandlerTimerBC127VolumeManagement(void *);
 
 void HandlerTimerBTBM83AVRCPManager(void *);
+void HandlerTimerBTBM83AVRCPWatchdog(void *);
 void HandlerTimerBTBM83ManagePowerState(void *);
 #endif /* HANDLER_BT_H */
