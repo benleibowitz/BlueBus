@@ -1,20 +1,23 @@
 # Handoff — B7/H1: AVRCP half-connection (A2DP up, control channel down)
 
-**Status 2026-08-28 (post-rebase):** recovery watchdog **implemented and building as
-`1.4.40-bl8`** on branch `fix/b7-avrcp-watchdog`. *Not flashed. Not verified in the car.
-Nobody has ever seen this code run.* Read `docs/BUGS.md` B7 for the full history; this file is
+**Status 2026-08-28 (post-review):** recovery watchdog **implemented and building as
+`1.4.40-bl9`** on branch `fix/b7-avrcp-watchdog`. *Not flashed. Not verified in the car.
+Nobody has ever seen this code run.* A code review before the first flash changed the
+watchdog's semantics in two ways (see "What is on this branch"), so the briefly-built `-bl8`
+hex was retired unflashed and the tag moved to `-bl9`. Read `docs/BUGS.md` B7 for the full history; this file is
 the "pick it up cold" summary.
 
 > ### Read this before you touch anything
 >
 > **The device is NOT running this branch.** It is running `1.4.40-bl7` from `master` — the
 > upstream 1.4.40 sync, which contains none of the B7 work. To test B7 you must build and
-> flash this branch. `VERSION` must read `1.4.40-bl8`; if it reads `-bl7` you are testing the
+> flash this branch. `VERSION` must read `1.4.40-bl9`; if it reads `-bl7` you are testing the
 > wrong firmware and every result below is meaningless.
 >
 > **This branch was rebased onto `master` on 2026-08-28** and has not been re-reviewed since.
 > It was written against `1.4.35`, and originally called itself `-bl7` — a tag the upstream
-> sync has since taken *and flashed*. It is now `-bl8`. Watch for that number in stale notes.
+> sync has since taken *and flashed*. It was then briefly `-bl8` (built, never flashed) and
+> is now `-bl9`. Watch for both numbers in stale notes.
 >
 > **One merge hazard already bit and was fixed by hand:** `lib/config.h` auto-merged *wrongly*.
 > Both sides made the identical `-bl6` -> `-bl7` edit, so git accepted it silently and produced
@@ -82,7 +85,7 @@ the CDC, not evidence of AVRCP coupling. Do not implement that half.
 
 ## The three firmware blind spots
 
-1. ~~**No watchdog.**~~ **ADDRESSED on this branch, unflashed (`-bl8`)** — see below. (The old note that the stub ran on
+1. ~~**No watchdog.**~~ **ADDRESSED on this branch, unflashed (`-bl9`)** — see below. (The old note that the stub ran on
    `avrcpRegisterStatusNotifierTimerId` was also wrong: that id belongs to
    `HandlerTimerBTBM83AVRCPManager` (`handler_bt.c:153`). The stub was never registered and had
    no prototype — unreachable dead code.)
@@ -101,23 +104,82 @@ the CDC, not evidence of AVRCP coupling. Do not implement that half.
 `BM83ProcessEventReportLinkBackStatus` (`:1439-1466`) — note that path never touches
 `avrcpId`.
 
-## What is on this branch (`1.4.40-bl8`, unflashed)
+## What is on this branch (`1.4.40-bl9`, unflashed)
 
 `HandlerTimerBTBM83AVRCPWatchdog` (`handler/handler_bt.c`), replacing the dead
 `HandlerTimerBTBM83AVRCPPlaybackState`. Registered BM83-only alongside the other BM83 timers
 (`HandlerBTInit`), 1 s tick (`HANDLER_INT_BT_AVRCP_WATCHDOG`).
 
-- Trigger: `a2dpId != 0 && avrcpId == 0` sustained for `HANDLER_BT_AVRCP_HALF_LINK_TIMEOUT`
-  (15 s, debounced with a `TimerGetMillis()` stamp — AVRCP routinely lags A2DP on iOS).
-- Action: `BTClearMetadata` + `BTClearActiveDevice` + `BTCommandDisconnect`. The existing scan
-  timer reconnects via the normal link-back path; `BT_CONNECTION_TIMEOUT_MS` is the
-  backpressure. This reuses the disconnect/reconnect primitive proven on this unit during the
-  B8 work rather than re-issuing cmd `0x17` on a live ACL (unproven).
+- Trigger: `a2dpId != 0 && avrcpId == 0` **and `btAvrcpFaultSeen`**, sustained for
+  `HANDLER_BT_AVRCP_HALF_LINK_TIMEOUT` (15 s, debounced with a `TimerGetMillis()` stamp —
+  AVRCP routinely lags A2DP on iOS).
+  **`avrcpId` alone is not a valid trigger and an earlier cut of this branch was wrong to use
+  it.** It only mirrors BTM status events, so a lost `AVRCP_CONN` frame leaves it stale-zero on
+  a working link — the exact reason blind spot 3 above says `Music_Control` still sends. Gating
+  a *teardown* on it re-introduced the unreliability that fix removed. `btAvrcpFaultSeen`
+  (1-bit, `HandlerContext_t`) is set by `HandlerBTBM83MusicControlNoAVRCP` — the driver pressed
+  a transport button and it went into a link with no AVRCP. Corroboration before destruction.
+  It also removes the need to distinguish "never opened" from "opened then closed": in both, a
+  press has already failed, so both deserve the same recovery.
+  **This does not mean a human must press a button.** `Music_Control` has firmware-initiated
+  callers, and the important one is the autoplay path in `HandlerBTDeviceLinkConnected`
+  (`handler_bt.c:525-531`): it runs on `BT_LINK_TYPE_A2DP` — which arrives in the half-link
+  case — and with autoplay on and the CDC selected it issues `BTCommandPlay` into the
+  AVRCP-less link, arming `btAvrcpFaultSeen` the moment the fault forms. So the silent-car
+  variant is self-arming; only "audio plays, buttons dead" needs a press. **Cost, accepted:**
+  with autoplay off or the CDC not selected, a fault noticed only via blank metadata arms
+  nothing. The other two automatic callers (`:244-249` post-call resume, `:678-683` CDC-owner
+  pause) both require `playbackStatus == PLAYING`, which implies an inbound AVRCP frame has
+  arrived — and that frame runs the self-heal first, so they cannot arm on a merely stale flag.
+- Self-heal (`lib/bt/bt_bm83.c`, top of `BM83ProcessEventAVCSpecificRsp`): an inbound AVRCP
+  response while `avrcpId == 0` sets it to 1 — such a frame can only arrive over an open AVRCP
+  channel. Fixes the stale flag at the one place that proves the link is alive. Leaves
+  `bt->status` untouched and does **not** re-fire `BT_EVENT_DEVICE_LINK_CONNECTED` (that would
+  replay connect side effects on an established link). The watchdog's healthy-link branch
+  clears `btAvrcpFaultSeen`, so a self-heal disarms it as well as an `AVRCP_CONN` would.
+- Action: `BTClearMetadata` + `BTCommandDisconnect`. The existing scan timer reconnects via
+  the normal link-back path; `BT_CONNECTION_TIMEOUT_MS` is the backpressure. This reuses the
+  disconnect/reconnect primitive proven on this unit during the B8 work rather than re-issuing
+  cmd `0x17` on a live ACL (unproven).
+  **It deliberately does NOT call `BTClearActiveDevice` first** (it did in `-bl8`; the review
+  removed it). Only a BTM status event can clear `bt->status`, so zeroing `a2dpId` up-front
+  would stand this watchdog down (`a2dpId == 0` early-return) while leaving the scan timer
+  gated shut (`status != BT_STATUS_DISCONNECTED`) in exactly the case that matters — the
+  module ignoring or NAKing the disconnect. That is no audio *and* no reconnect until ignition
+  off, worse than the symptom. Leaving `a2dpId` set keeps the retry eligible; on the happy path
+  `bt_bm83.c:1007-1010` (`ACL_DISCO`) sets the status and calls `BTClearActiveDevice` itself.
+- **Wedged-status branch** — the case that reasoning does *not* cover. It assumes the module
+  either honours the disconnect or ignores it wholesale. On a *partial* teardown the module
+  clears `a2dpId` itself (`A2DP_DISCO`), while `bt->status` drops to `DISCONNECTED` only when
+  `hfpId`/`a2dpId`/`avrcpId` are all zero **and** a disco event lands (end of the BTM status
+  switch). A lost `HFP_DISCO`/`ACL_DISCO` therefore strands the unit at "all profiles down,
+  status CONNECTED" — the scan timer is gated shut and `HandlerBTDeviceLinkDisconnected` only
+  sets the TEL LED. So when `a2dpId == 0 && hfpId == 0 && avrcpId == 0 &&
+  status == BT_STATUS_CONNECTED` holds for `HANDLER_BT_LINK_WEDGE_TIMEOUT` (30 s), the watchdog
+  forces `BTClearActiveDevice` **and** `bt->status = BT_STATUS_DISCONNECTED` by hand —
+  `BTClearActiveDevice` only zeroes `activeDevice`, and ungating the scan timer is the point.
+  It shares `btAvrcpHalfLinkStamp` (the branches are mutually exclusive on `a2dpId`) but uses
+  the longer timeout because `LINK_BACK_ACL` sets `CONNECTED` before any profile opens.
 - Stand-downs: ignition off, `btStatus == HANDLER_BT_STATUS_CONNECTING`,
-  `discoverable == BT_STATE_ON`, `callStatus != BT_CALL_INACTIVE`, `scoStatus == SCO_OPEN`.
-- Anti-thrash: `HANDLER_BT_AVRCP_MAX_RECOVERIES` (2) **per ignition cycle**. A device that
-  never opens AVRCP degrades to "audio plays, buttons dead" instead of looping forever. Budget
-  restored when AVRCP comes up, or at ignition off.
+  `bt->status == BT_STATUS_CONNECTING` (added by the review — a scan-timer link-back sets that
+  field, while `context->btStatus` is only ever written by the UI connect path at
+  `handler.c:135`), `discoverable == BT_STATE_ON`, `callStatus != BT_CALL_INACTIVE`,
+  `scoStatus == SCO_OPEN`.
+- Anti-thrash: `HANDLER_BT_AVRCP_MAX_RECOVERIES` (2) **per ignition cycle**, and the budget is
+  restored **only** at ignition off. A device that never opens AVRCP degrades to "audio plays,
+  buttons dead" instead of looping forever. In `-bl8` the budget was also restored whenever
+  AVRCP came up, which meant the cap bounded a contiguous half-link episode rather than the
+  drive: a phone that repeatedly dropped AVRCP earned two fresh recoveries per drop and could
+  loop the link all drive. AVRCP returning now clears the debounce stamp only. A
+  `#if`/`#error` in `handler_common.h` couples the cap to the 2-bit `btAvrcpRecoveries` field.
+  This "spent until ignition off" rule is only defensible *because* the trigger requires
+  corroboration — an earlier cut charged the budget on any AVRCP gap, so two benign closures
+  early in a drive could exhaust it before the real fault appeared. Each attempt also consumes
+  `btAvrcpFaultSeen`, so the second recovery must be earned by another dead press rather than
+  re-firing 15 s later on no new evidence.
+- Known and deliberately deferred: with `pairedDevicesCount > 1` the recovery can come back on
+  a *different* phone (`handler_bt.c:190-197`). Unreachable on this single-paired unit; see the
+  "Known, deferred" note under B7 in `docs/BUGS.md`.
 - Breadcrumb: EEPROM `0xA9` `CONFIG_INFO_BT_AVRCP_RECOVERY_COUNTER` → `BM83 AVRCP Recoveries`
   in `GET ERR`, cleared by `RESET BT`. Saturates at `0xFE`.
 
@@ -125,10 +187,16 @@ the CDC, not evidence of AVRCP coupling. Do not implement that half.
 
 1. `SET LOG BT ON` (persists to EEPROM — arm before the drive).
 2. **Capture `GET ERR` first**, then `RESET BT` to zero the counters.
-3. Build this branch and flash `-bl8` (see CLAUDE.md — `BOOTLOADER` latch path, no
-   power-cycle needed). Confirm `VERSION` reads `1.4.40-bl8` before trusting any result;
+3. Build this branch and flash `-bl9` (see CLAUDE.md — `BOOTLOADER` latch path, no
+   power-cycle needed). Confirm `VERSION` reads `1.4.40-bl9` before trusting any result;
    the build date stays stale and is never proof of a flash.
 4. Cold start the car with the phone in range; repeat over several drives.
+5. **If the symptom appears as dead buttons rather than silence, press next/prev.** The
+   watchdog arms on a failed transport command, not on `avrcpId` alone. The silent-car variant
+   arms itself through the autoplay path, but a link that streams audio with dead buttons will
+   sit untouched until something is pressed — by design. Either way the sequence to expect is
+   a `BT: Music Control %02X - AVRCP link unopened` line → ~15 s → `re-driving the link`.
+   Check `SET AUTOPLAY` first: with autoplay off, only a press can arm it.
 
 Two distinct passes to look for:
 
@@ -143,8 +211,14 @@ Two distinct passes to look for:
   Microchip spec answer.
 
 Watch for a regression too: recoveries climbing during *normal* use (audio dropping out every
-~15 s) would mean `avrcpId` is going stale-zero on a healthy link — check whether an
-`AVRCP_DISCO` is arriving without a matching reconnect.
+~15 s) would mean `avrcpId` is going stale-zero on a healthy link *and* the driver is pressing
+transport buttons into it. Two new log lines separate the causes —
+`WARNING: BT: AVRCP response with no link - healing avrcpId` means the self-heal caught a
+missed BTM status event (expected occasionally; frequent = the BM83 UART is dropping status
+frames, which is a different bug), and `WARNING: BT: Link stuck CONNECTED with no profiles -
+clearing` means the wedge branch fired. Also compare the counters: `BM83 AVRCP Recoveries`
+(`0xA9`) can only ever be ≤ `BM83 Music Ctrl w/o AVRCP` (`0xA2`) now, so `0xA2` climbing with
+`0xA9` at 0 means the fault is being seen but the debounce or the cap is swallowing it.
 
 ## Traps that cost time in past sessions
 

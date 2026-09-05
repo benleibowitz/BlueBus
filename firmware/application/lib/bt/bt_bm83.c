@@ -711,6 +711,21 @@ void BM83ProcessEventAVCSpecificRsp(BT_t *bt, uint8_t *data, uint16_t length)
     if (length > 7) {
         pduId = data[BM83_FRAME_DB7];
     }
+    if (bt->activeDevice.avrcpId == 0 &&
+        (bt->activeDevice.a2dpId != 0 || bt->activeDevice.hfpId != 0)
+    ) {
+        // An AVRCP response can only arrive over an open AVRCP channel, so a
+        // zero avrcpId here means we missed the BTM status event -- not that
+        // the link is down. Heal the flag at the one place that proves it,
+        // the same reasoning that un-gated Music_Control (BUGS.md B7). Require
+        // a live sibling profile so a frame that lands just after ACL_DISCO
+        // cannot resurrect the record BTClearActiveDevice() just zeroed. Do not
+        // touch bt->status: if it really is DISCONNECTED, the scan timer owns
+        // the recovery, and re-triggering DEVICE_LINK_CONNECTED here would
+        // replay the connect side effects on an already-established link
+        LogWarning("BT: AVRCP response with no link - healing avrcpId");
+        bt->activeDevice.avrcpId = 1;
+    }
     switch (data[BM83_FRAME_DB1]) {
         case BM83_DATA_AVC_RSP_NOT_IMPL: {
             LogWarning("BT: AVRCP Not Implemented: %02X", pduId);

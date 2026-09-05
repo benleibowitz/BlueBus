@@ -564,7 +564,7 @@ note) cross-referencing this entry.
 
 ---
 
-### B7. [RECOVERY SHIPPED IN 1.4.35-bl7 · NOT YET VERIFIED ON HARDWARE · 2026-08-28 · S2] All media transport dead after car start; survives ignition cycles; only clear-pairings + re-pair fixes it
+### B7. [RECOVERY BUILT AS 1.4.40-bl9 · NOT YET FLASHED · 2026-08-28 · S2] All media transport dead after car start; survives ignition cycles; only clear-pairings + re-pair fixes it
 
 **Symptom (user-reported, 2026-07-09):** on starting the car, play/pause and prev/next were
 dead **everywhere** — both the CarPlay and BlueBus displays, every press including the first.
@@ -695,20 +695,102 @@ patchiness returns; if it does, check `BM83 Max Link DB` in `GET ERR` before doi
   (implement the empty `HandlerTimerBTBM83AVRCPPlaybackState` stub, cf. D2); and/or reset the
   BM83 across long ignition-off periods so stale module state can't persist for days.
 
-**RECOVERY WATCHDOG SHIPPED IN `1.4.35-bl7` (2026-08-28) — NOT YET VERIFIED ON HARDWARE.**
+**RECOVERY WATCHDOG WRITTEN AND BUILT AS `1.4.40-bl9` (2026-08-28) — NOT YET FLASHED, NOT
+YET VERIFIED ON HARDWARE.** The bench unit is still running `1.4.40-bl7`, a different build
+that contains none of this.
 
 `HandlerTimerBTBM83AVRCPWatchdog` (`handler/handler_bt.c`, replacing the dead
-`HandlerTimerBTBM83AVRCPPlaybackState` stub) runs every 1 s on BM83 units only. When
-`a2dpId != 0 && avrcpId == 0` persists for `HANDLER_BT_AVRCP_HALF_LINK_TIMEOUT` (15 s) it
-clears the active device and issues `BTCommandDisconnect`; the existing scan timer then
-reconnects via the normal link-back path (`BT_CONNECTION_TIMEOUT_MS` supplies the
-backpressure). Stand-downs: ignition off, `btStatus == HANDLER_BT_STATUS_CONNECTING`,
-`discoverable == BT_STATE_ON`, and any active call or open SCO channel. Capped at
-`HANDLER_BT_AVRCP_MAX_RECOVERIES` (2) **per ignition cycle** so a device that simply never
-opens AVRCP degrades to "audio plays, buttons dead" instead of looping the link forever; the
-budget is restored whenever AVRCP comes up or the ignition goes off. New EEPROM breadcrumb
-`0xA9` (`CONFIG_INFO_BT_AVRCP_RECOVERY_COUNTER`), shown as `BM83 AVRCP Recoveries` in
-`GET ERR` and zeroed by `RESET BT`.
+`HandlerTimerBTBM83AVRCPPlaybackState` stub) runs every 1 s on BM83 units only. It has two
+branches — a half-link recovery and a wedged-status escape — plus a stale-flag self-heal that
+lives in `lib/bt/bt_bm83.c`.
+
+**The trigger is a real dead button press, not `avrcpId`.** The first cut fired on
+`a2dpId != 0 && avrcpId == 0` alone, which was wrong: `avrcpId` only mirrors BTM status
+events, and a lost `AVRCP_CONN` frame leaves it stale at zero on a link that is working
+perfectly — *the very reason `BM83CommandMusicControl` was un-gated from it above*. Gating a
+link teardown on the same unreliable flag would cut audio mid-song on a healthy link. So the
+watchdog now also requires `btAvrcpFaultSeen`, set by `HandlerBTBM83MusicControlNoAVRCP` when
+the driver actually issues a `Music_Control` into a link with no AVRCP. That is the moment
+the fault is both real and user-visible. It also makes "AVRCP opened then closed" safe to
+treat identically to "AVRCP never opened" — in both, a press has already done nothing — so no
+separate ever-opened state is needed.
+
+**The silent-car face of B7 self-arms; it does not wait for a press.** `Music_Control` has
+three firmware-initiated callers besides the UI button paths, and one of them is exactly this
+failure: `HandlerBTDeviceLinkConnected` (`handler_bt.c:525-531`) fires on `BT_LINK_TYPE_A2DP`
+— which *does* arrive in the half-link case — and with `CONFIG_SETTING_AUTOPLAY == ON` and
+`cdChangerFunction == IBUS_CDC_FUNC_PLAYING` issues `BTCommandPlay`. With `avrcpId == 0` that
+sets `btAvrcpFaultSeen` at the very moment A2DP opens without AVRCP. So the autoplay/silent-car
+variant arms the watchdog on its own; only the "audio streams but buttons are dead" variant
+needs the driver to press something.
+
+**Accepted cost:** with autoplay off (or the CDC not selected), a driver who notices the fault
+only through blank track metadata and never presses a transport button gets no automatic
+recovery. That is a better trade than spurious mid-song teardowns.
+
+The converse — firmware arming `btAvrcpFaultSeen` with no real fault — is bounded by the
+self-heal. The other two automatic callers (`handler_bt.c:244-249`, post-call resume;
+`handler_bt.c:678-683`, the CDC-ownership pause) both require
+`playbackStatus == BT_AVRCP_STATUS_PLAYING`, which can only have been set by an inbound AVRCP
+frame — and that frame now repairs a stale `avrcpId` before either can run. So on a healthy
+link with a merely stale flag, the flag is already fixed by the time those fire.
+
+**Stale-flag self-heal:** `BM83ProcessEventAVCSpecificRsp` (`lib/bt/bt_bm83.c`) sets
+`avrcpId = 1` if an AVRCP response arrives while the flag reads zero — such a frame can only
+come over an open AVRCP channel, so this repairs the missed-status-event case at the one
+place that proves the link is alive. It deliberately leaves `bt->status` alone and does not
+re-trigger `BT_EVENT_DEVICE_LINK_CONNECTED` (that would replay connect side effects on an
+established link). The watchdog's healthy-link branch clears `btAvrcpFaultSeen`, so the
+self-heal disarms it too.
+
+**Half-link branch:** once corroborated, `a2dpId != 0 && avrcpId == 0` persisting for
+`HANDLER_BT_AVRCP_HALF_LINK_TIMEOUT` (15 s) clears the metadata and issues
+`BTCommandDisconnect`; the scan timer reconnects via the normal link-back path
+(`BT_CONNECTION_TIMEOUT_MS` supplies the backpressure). Stand-downs: ignition off,
+`btStatus == HANDLER_BT_STATUS_CONNECTING`, `bt->status == BT_STATUS_CONNECTING` (a scan-timer
+link-back sets the latter, not the former), `discoverable == BT_STATE_ON`, and any active call
+or open SCO channel. `btAvrcpFaultSeen` survives those stand-downs — a fault seen before a call
+is still a fault after it — but the debounce restarts. Capped at
+`HANDLER_BT_AVRCP_MAX_RECOVERIES` (2) **per ignition cycle**, restored only by ignition off:
+now that each attempt costs a fresh dead press to arm, a device that burns both is one we
+cannot fix, and re-arming would only loop the link. The attempt consumes `btAvrcpFaultSeen`,
+so the second recovery has to be earned by another dead press rather than re-firing 15 s later
+on no new evidence. It does **not** call `BTClearActiveDevice`: only a BTM status event can
+clear `bt->status`, so zeroing `a2dpId` up-front would stand the branch down while leaving the
+scan timer gated shut (`status != BT_STATUS_DISCONNECTED`) if the module ignored the
+disconnect. Leaving `a2dpId` set keeps the retry eligible, and `ACL_DISCO` does the clearing on
+the happy path.
+
+**Wedged-status branch (the mirror-image failure):** the "leave `a2dpId` set" reasoning only
+covers a *fully* ignored disconnect. On a partial teardown the module clears `a2dpId` itself
+(`BM83_DATA_BTM_STATUS_A2DP_DISCO`), while `bt->status` returns to `DISCONNECTED` only when
+`hfpId`, `a2dpId` *and* `avrcpId` are all zero **and** a disco event accompanies it
+(`bt_bm83.c`, end of the BTM status switch). A lost `HFP_DISCO`/`ACL_DISCO` therefore strands
+the unit at "all profiles down, status CONNECTED" — scan timer gated shut, no audio, no
+reconnect until ignition off. The watchdog now detects exactly that and forces
+`BTClearActiveDevice` + `bt->status = BT_STATUS_DISCONNECTED` (the former only zeroes
+`activeDevice`; ungating the scan timer is the whole point). Debounced on the same
+`btAvrcpHalfLinkStamp` — the two branches are mutually exclusive on `a2dpId` — but with a
+longer `HANDLER_BT_LINK_WEDGE_TIMEOUT` (30 s), because `LINK_BACK_ACL` sets `CONNECTED` before
+any profile opens and a slow phone is legitimately profile-less for a while.
+
+New EEPROM breadcrumb `0xA9` (`CONFIG_INFO_BT_AVRCP_RECOVERY_COUNTER`), shown as
+`BM83 AVRCP Recoveries` in `GET ERR` and zeroed by `RESET BT`. Read it together with
+`BM83 Music Ctrl w/o AVRCP` (`0xA2`): with the corroboration gate, recoveries can only ever be
+a subset of the no-AVRCP presses, and `0xA2` climbing while `0xA9` stays at 0 means the fault
+is being seen but the debounce or the cap is swallowing it.
+
+**Known, deferred (2026-08-28): with more than one paired device the recovery can come back
+on the wrong phone.** If `STANDBY_ON` fires after the watchdog's disconnect
+(`powerState = BT_STATE_STANDBY`, `lib/bt/bt_bm83.c:996`), the next `HandlerBTConnect` hits
+`handler_bt.c:190-197` — `powerState == BT_STATE_STANDBY && pairedDevicesCount > 1 &&
+btStatus != CONNECTING` → `btSelectedDevice++` — so the reconnect targets the next PDL entry
+rather than the device that was half-linked, and two recoveries could land two devices away.
+**Not fixed, deliberately:** the guard requires `pairedDevicesCount > 1` and this car has a
+single paired phone, so it is unreachable on the unit under test, and it was never confirmed
+that `STANDBY_ON` fires on this path at all. The fix would have to edit the device-selection
+logic that *every* reconnect runs through — including the link-back the B7 verification
+depends on. Revisit after a Pass, or when a second phone is paired.
 
 **Two claims in the 2026-08-23 notes above were wrong — corrected 2026-08-28:**
 
@@ -855,7 +937,7 @@ entry's original suggestion) is **unsafe**: there are 21 readers of
 (`ui/bmbt.c:729, 2006, 2852`, `handler/handler_bt.c:507, 558, 1079`, `lib/bt.c:252`,
 `lib/bt/bt_bc127.c:606, 1650, 1776`, `lib/bt/bt_bm83.c:1362`). Prefer leaving the cleared
 value at `0` and gating the display/selection sites on
-`activeDevice.status == BT_DEVICE_STATUS_CONNECTED`. See `docs/NEXT_B8_B10_B12.md`.
+`activeDevice.status == BT_DEVICE_STATUS_CONNECTED`. See `docs/archive/NEXT_B8_B10_B12.md`.
 Pairs with B8 — together they remove every in-car recovery short of an ignition cycle or a
 re-pair.
 
@@ -965,7 +1047,7 @@ Devices menu has the identical flaw — the "connected" asterisk at `ui/bmbt.c:1
 **Fix direction:** gate the header and the asterisk on
 `activeDevice.status == BT_DEVICE_STATUS_CONNECTED`. Cheap, local, and it restores the
 display's value as a diagnostic. (Do **not** reach for an out-of-range `deviceIndex`
-sentinel — see the corrected note under B10.) Plan: `docs/NEXT_B8_B10_B12.md`.
+sentinel — see the corrected note under B10.) Plan: `docs/archive/NEXT_B8_B10_B12.md`.
 
 ---
 
@@ -1137,7 +1219,7 @@ same. Note `upgrade.c:123`, `ui/cli.c:1044`, `ui/bmbt.c:3530` and
 `ui/menu/menu_singleline.c:340` all reset it to `0x00` on "clear pairings", so the poison value
 only survives on a unit that has never done that.
 
-**Found:** while designing the B8 fix (`docs/NEXT_B8_B10_B12.md`); not part of that diff.
+**Found:** while designing the B8 fix (`docs/archive/NEXT_B8_B10_B12.md`); not part of that diff.
 
 ---
 

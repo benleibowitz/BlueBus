@@ -30,6 +30,14 @@
 // and how many times we may do so per ignition cycle (BUGS.md B7)
 #define HANDLER_BT_AVRCP_HALF_LINK_TIMEOUT 15000
 #define HANDLER_BT_AVRCP_MAX_RECOVERIES 2
+#if HANDLER_BT_AVRCP_MAX_RECOVERIES > 3
+#error "btAvrcpRecoveries is a 2-bit field -- widen it before raising this cap"
+#endif
+// How long bt->status may claim CONNECTED with every profile down before we
+// force the state back to DISCONNECTED. Longer than the half-link timeout
+// because LINK_BACK_ACL (bt_bm83.c) sets CONNECTED before any profile opens,
+// so a slow phone is legitimately profile-less for a while
+#define HANDLER_BT_LINK_WEDGE_TIMEOUT 30000
 #define HANDLER_IBUS_MODULE_PING_STATE_OFF 0
 #define HANDLER_IBUS_MODULE_PING_STATE_READY 1
 #define HANDLER_IBUS_MODULE_PING_STATE_IKE 2
@@ -152,6 +160,7 @@ typedef struct HandlerContext_t {
     uint8_t btBootState: 2;
     uint8_t btAutoplay: 1;
     uint8_t btAvrcpRecoveries: 2;
+    uint8_t btAvrcpFaultSeen: 1;
     uint8_t ibusModulePingState: 4;
     uint8_t mflButtonStatus: 1;
     uint8_t seekMode: 2;
@@ -172,7 +181,6 @@ typedef struct HandlerContext_t {
     uint8_t tcuStateChangeTimerId;
     uint8_t lightingStateTimerId;
     uint8_t avrcpRegisterStatusNotifierTimerId;
-    uint8_t avrcpWatchdogTimerId;
     uint8_t bm83PowerStateTimerId;
     uint32_t btAvrcpHalfLinkStamp;
     uint32_t ibusPowerOnStamp;

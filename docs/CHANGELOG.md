@@ -7,18 +7,54 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
-## 1.4.40-bl8 — built 2026-08-28, NOT YET FLASHED, NOT YET BUILT-VERIFIED IN CAR
+## 1.4.40-bl9 — built 2026-08-28, NOT YET FLASHED, NOT YET BUILT-VERIFIED IN CAR
 B7/H1 AVRCP half-connection recovery. Rebased onto the 1.4.40 sync; it was written against
-1.4.35 and originally called itself `-bl7`, which the upstream sync has since taken — hence
-`-bl8`. **Nothing in this entry has been run in the car.**
+1.4.35 and originally called itself `-bl7`, which the upstream sync has since taken. It was
+then built once as `-bl8`, but a code review changed the watchdog's semantics before that hex
+was ever flashed — so `-bl8` was retired unflashed rather than reused, to keep on-device
+`VERSION` an unambiguous statement of what is running. **Nothing in this entry has been run
+in the car.**
+
+A *second* review round then changed the semantics again (see below), and this time the tag
+was **not** retired. The `-bl8` → `-bl9` rule is about never letting two different hexes share
+a `VERSION` string on a device; `-bl8` had to go because a `-bl8` hex existed and could have
+been flashed by accident from a stale `dist/`. Here the `-bl9` hex was rebuilt in place before
+anything was flashed anywhere, so no `-bl9` binary with the old semantics survives. If you find
+one, discard it and rebuild rather than trusting the tag.
 
 `HandlerTimerBTBM83AVRCPWatchdog` (BM83 only, 1 s tick) replaces the dead
 `HandlerTimerBTBM83AVRCPPlaybackState` — which was never registered with the timer subsystem
-and had no prototype, i.e. unreachable code, not a stub that ran. When A2DP is up with AVRCP
-down for 15 s it clears the active device and disconnects; the scan timer then reconnects.
-Capped at 2 recoveries per ignition cycle, and it stands down for pairing mode, an in-flight
-connection, ignition off, and any active call or open SCO. New EEPROM breadcrumb `0xA9`
+and had no prototype, i.e. unreachable code, not a stub that ran. When A2DP is up, AVRCP is
+down, **and a transport button press has actually failed**, it clears the metadata after 15 s
+and disconnects; the scan timer then reconnects. It pointedly does *not* clear the active
+device first — that would stand the watchdog down while leaving the scan timer gated shut if
+the module ignored the disconnect, wedging both recovery paths until ignition off. Capped at 2
+recoveries per ignition cycle, where the budget is restored only by ignition off (AVRCP
+returning clears the debounce but does not re-arm the budget, so a device that keeps dropping
+AVRCP cannot loop the link all drive), and it stands down for pairing mode, an in-flight
+connection from either connect path, ignition off, and any active call or open SCO.
+
+The requirement for a failed transport command is the correction from the second review round,
+and it matters: the first cut fired on `avrcpId == 0` alone, the same flag this bug's earlier
+work had explicitly stopped trusting for media transport because a lost BTM status event leaves
+it stale-zero on a healthy link. Gating a *teardown* on it would have cut audio mid-song on a
+working connection. Note this does not push the fix onto the driver: the autoplay path already
+issues a play into a freshly opened A2DP link, so the "car is silent" face of B7 arms the
+watchdog by itself. Only "audio plays, buttons dead" waits for a press. Two supporting changes came with it — `BM83ProcessEventAVCSpecificRsp` now
+heals a stale `avrcpId` when an AVRCP response arrives (such a frame proves the channel is
+open), and the watchdog gained a second branch for the mirror-image wedge, where a partially
+delivered teardown leaves every profile down but `bt->status` stuck at `CONNECTED`, which
+strands the scan timer. That case now forces the status back to `DISCONNECTED` after 30 s.
+
+Earlier review findings folded in before the first flash: the two behaviours above, a
+`bt->status == BT_STATUS_CONNECTING` stand-down (a scan-timer link-back sets that field, not
+`context->btStatus`), and an `#error` coupling `HANDLER_BT_AVRCP_MAX_RECOVERIES` to the width
+of the 2-bit `btAvrcpRecoveries` field. One finding was deferred with reasons — see the
+"Known, deferred" note under B7 in `docs/BUGS.md`. New EEPROM breadcrumb `0xA9`
 surfaced as `BM83 AVRCP Recoveries` in `GET ERR`, cleared by `RESET BT`.
+
+**In-car test note:** the symptom no longer self-recovers untouched — press next/prev when it
+appears, or the watchdog will never arm. See `docs/NEXT_B7_H1.md`.
 
 Open items for whoever picks this up are in `docs/NEXT_B7_H1.md` — read it before flashing.
 
@@ -95,7 +131,7 @@ both fixing upstream defects rather than merge damage:
 BT reconnect + device-identity cluster: B8, B10 and B12. **B8 and B12 are verified in car;
 B10 shipped unverified** — its tap-gate code has never been exercised on hardware, and its
 `menu_singleline.c` half (CD53/MID) cannot be tested on this unit at all, which runs BMBT.
-Evidence and the remaining test steps are in `docs/NEXT_B8_B10_B12.md`; capture logs at
+Evidence and the remaining test steps are in `docs/archive/NEXT_B8_B10_B12.md`; capture logs at
 `~/bluebus-capture-20260827-b8-{positive-control,verified}.log`.
 - **FIX (B8)** Auto-reconnect is no longer disarmed by pairing. `btSelectedDevice` is a 4-bit
   round-robin PDL cursor, and the `0xF` sentinel overloaded it with "suppress reconnect" —
@@ -107,7 +143,7 @@ Evidence and the remaining test steps are in `docs/NEXT_B8_B10_B12.md`; capture 
   *timeout* is not verifiably covered** — the BM83 may not emit `PAIRING_NOK`, and
   `LINK_STATE_STANDBY` does not clear `discoverable` (`bt_bm83.c:1314`). Not a regression (the
   old sentinel latched there too) and it now self-clears on ignition-off
-  (`handler_ibus.c:887`); confirm on the bench. See `docs/NEXT_B8_B10_B12.md`.
+  (`handler_ibus.c:887`); confirm on the bench. See `docs/archive/NEXT_B8_B10_B12.md`.
 - **FIX (B12)** The BMBT header no longer claims a connected device after a drop. It printed
   `pairedDevices[activeDevice.deviceIndex].deviceName` whenever the name was non-empty, and
   `BTClearActiveDevice()` zeroes `deviceIndex` — so a cleared record read as "paired device 0".
