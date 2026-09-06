@@ -32,10 +32,14 @@
 #define BMBT_MENU_SETTINGS_NAV 9
 #define BMBT_MENU_SETTINGS_TIME 10
 #define BMBT_MENU_SETTINGS_UI 11
+#define BMBT_MENU_007 12
 #define BMBT_MENU_IDX_BACK 7
 #define BMBT_MENU_IDX_DASHBOARD 0
 #define BMBT_MENU_IDX_DEVICE_SELECTION 1
 #define BMBT_MENU_IDX_SETTINGS 2
+/* Hidden "Q Branch" main-menu row (shown only when CONFIG_SETTING_FUN_MODE is on) */
+#define BMBT_MENU_IDX_007 3
+#define BMBT_MENU_IDX_007_MISSILE 0
 #define BMBT_MENU_IDX_SETTINGS_ABOUT 0
 #define BMBT_MENU_IDX_SETTINGS_AUDIO 1
 #define BMBT_MENU_IDX_SETTINGS_CALLING 2
@@ -124,6 +128,12 @@
 #define BMBT_MENU_SELECT_TIMER_INT 75
 #define BMBT_MENU_SELECT_TIMER_TIMEOUT 2
 
+/* "Q Branch" Missile Launch sequencer. 250 ms tick, ~6 s total; one I-Bus
+ * frame per tick keeps well under the 24-slot TX ring (docs/BUGS.md A2). */
+#define BMBT_FUN_OFF 0xFF          /* funTicks idle sentinel */
+#define BMBT_FUN_TICK_MS 250
+#define BMBT_FUN_TICKS_END 25      /* 25 * 250 ms = ~6 s, restore on tick 24 */
+
 #define BMBT_MENU_STRING_MAX_SIZE 16
 #define BMBT_METADATA_MODE_OFF 0x00
 #define BMBT_METADATA_MODE_PARTY 0x01
@@ -185,6 +195,8 @@ typedef struct BMBTContext_t {
     uint8_t navSilenced: 1;
     uint8_t navRange: 1;
     uint32_t navZoomTime;
+    uint8_t funTaskId;
+    uint8_t funTicks;               /* BMBT_FUN_OFF when idle */
     UtilsAbstractDisplayValue_t mainDisplay;
 } BMBTContext_t;
 
@@ -213,6 +225,7 @@ void BMBTRADDisplayMenu(void *, uint8_t *);
 void BMBTRADUpdateMainArea(void *, uint8_t *);
 void BMBTRADScreenModeRequest(void *, uint8_t *);
 void BMBTGTScreenModeSet(void *, uint8_t *);
+void BMBTTimerFunSequence(void *);
 void BMBTTimerHeaderWrite(void *);
 void BMBTTimerMenuSelection(void *);
 void BMBTTimerMenuWrite(void *);

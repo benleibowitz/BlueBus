@@ -27,7 +27,7 @@
  * version-string buffer; keep all callers using it so the snprintf size and the
  * caller buffers never drift apart (see docs/BUGS.md — that drift caused a real overflow).
  */
-#define FIRMWARE_FORK_TAG "-bl9"
+#define FIRMWARE_FORK_TAG "-bl10"
 #define CONFIG_FIRMWARE_VERSION_STRING_SIZE 16
 /* EEPROM 0x08 - 0x0E: Reserved for Trap counters */
 #define CONFIG_TRAP_OSC 0x08
@@ -87,6 +87,7 @@
 #define CONFIG_SETTING_SELF_PLAY_ADDRESS 0x63
 #define CONFIG_SETTING_LAST_CONNECTED_DEVICE_ADDRESS 0x64
 #define CONFIG_SETTING_LM_IO_POLL_DISABLED_ADDRESS 0x65
+#define CONFIG_SETTING_FUN_MODE_ADDRESS 0x66
 
 /* Values 0xA0 - 0xB0: Informational & Counters */
 #define CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_MSB_ADDRESS 0xA0
@@ -229,6 +230,9 @@
 #define CONFIG_SETTING_SELF_PLAY CONFIG_SETTING_SELF_PLAY_ADDRESS
 #define CONFIG_SETTING_LAST_CONNECTED_DEVICE CONFIG_SETTING_LAST_CONNECTED_DEVICE_ADDRESS
 #define CONFIG_SETTING_LM_IO_POLL_DISABLED CONFIG_SETTING_LM_IO_POLL_DISABLED_ADDRESS
+/* Hidden "Q Branch" fun menu gate; only 0x01 enables it, so 0x00 and a virgin
+ * 0xFF both read as off and no upgrade.c migration is needed. */
+#define CONFIG_SETTING_FUN_MODE CONFIG_SETTING_FUN_MODE_ADDRESS
 /* Values 0xA0 - 0xB0: Informational & Counters */
 #define CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_MSB CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_MSB_ADDRESS
 #define CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_LSB CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_LSB_ADDRESS
