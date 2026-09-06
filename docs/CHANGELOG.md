@@ -7,7 +7,37 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
-## 1.4.40-bl9 — flashed 2026-09-05 (current), NOT YET VERIFIED IN CAR
+## 1.4.40-bl10 — built 2026-09-06, NOT FLASHED, NOT VERIFIED
+Hidden "Q Branch" fun menu with one item, **Missile Launch**
+(`docs/PLAN_MISSILE_LAUNCH.md`; from the "James Bond entertainment menu" idea in
+`docs/IMPROVEMENTS.md` on the mainline). Off by
+default: a new EEPROM setting `CONFIG_SETTING_FUN_MODE` at `0x66` gates it, and only
+`0x01` counts as on so a zeroed cell and a virgin `0xFF` both read as off — no
+`upgrade.c` migration. Enable with `SET BYTE 66 01`; the `007` row then appears on the
+BMBT main menu (index 3) leading to a `Q Branch` submenu.
+
+Selecting Missile Launch runs a ~6 s cosmetic sequence on a 5th BMBT scheduled task
+(`BMBTTimerFunSequence`, 250 ms tick, registered once, early-returns when idle):
+BMBT title `MISSILE LAUNCH` → phone LED red-blink as "ARMED" → 5‑4‑3‑2‑1 countdown
+(low IKE → cluster numeric field via `IBusCommandIKENumbericDisplayWrite`; high IKE →
+`LAUNCH n` in the title) → cluster clear + LED to `IBUS_TEL_LED_OFF` → title handed
+back to the scroller. One I-Bus frame per tick (well under the 24-slot TX ring,
+`docs/BUGS.md` A2). **No vehicle actuator is touched.** `funTicks != BMBT_FUN_OFF`
+drops a repeat selection, which also absorbs the known `BMBTIBusMenuSelect`
+double-fire.
+
+Departs from `PLAN_MISSILE_LAUNCH.md` in two ways, deliberately: it's a menu item, not
+a `MISSILE` CLI command; and the countdown/effect strings are plain English literals
+rather than `LOCALE_STRING_*` entries (a film gag is not worth 13-language table
+churn). LED restore is unconditional `_OFF` — there is no getter — so the LED is
+briefly off until the owning BT/HFP handler re-asserts it.
+
+**Bench-checkable:** `VERSION` shows `-bl10`; `007` row absent until `SET BYTE 66 01`;
+selecting Missile Launch twice fast runs one sequence. **Needs the car:** the actual
+countdown (live IKE) and the red LED blink (ANZV), and that the sequence leaves no
+residue.
+
+## 1.4.40-bl9 — flashed 2026-09-05 (current on device), NOT YET VERIFIED IN CAR
 B7/H1 AVRCP half-connection recovery. Rebased onto the 1.4.40 sync; it was written against
 1.4.35 and originally called itself `-bl7`, which the upstream sync has since taken. It was
 then built once as `-bl8`, but a code review changed the watchdog's semantics before that hex
