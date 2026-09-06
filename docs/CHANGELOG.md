@@ -7,7 +7,61 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
-## 1.4.40-bl10 — built 2026-09-06, NOT FLASHED, NOT VERIFIED
+## 1.4.40-bl12 — flashed 2026-09-06 (current on device), NOT YET VERIFIED IN CAR
+Text-only follow-up to `-bl11`: the effect strings were too long for the title field.
+
+In-car, `-bl11`'s payoff rendered as `MISSILE A` — the GT title area cuts at **9**
+characters and `BMBTGTWriteTitle()` does not truncate, it just sends the string and lets
+the display cut it. `BMBT_DISPLAY_TEXT_LEN` / `BMBT_MAIN_AREA_LEN` (`ui/bmbt.h:17,117`)
+were already 9; nothing enforced it on a literal. The countdown (`LAUNCH 5`, 8 chars) fit,
+which is why only the payoff was reported — but tick 0's `MISSILE LAUNCH` had been showing
+as `MISSILE L` since `-bl10` for the same reason.
+
+- tick 0 payoff `MISSILE LAUNCH` → `MISSILE` (7)
+- tick 23 payoff `MISSILE AWAY` → `LAUNCHED` (8), which also reads as the tail of the
+  `LAUNCH 5 … LAUNCH 1` countdown
+
+The 9-character ceiling is now stated in the `BMBTTimerFunSequence()` header comment, next
+to the strings it governs — the next fun item will hit this otherwise.
+
+**Bench-checkable:** `VERSION` shows `-bl12`; `GET BYTE 66` still `0x01`.
+**Needs the car:** that no string is clipped, and the `-bl11` checks still hold (title
+returns to `Bluetooth`; a second Missile Launch replays the whole sequence).
+
+## 1.4.40-bl11 — flashed 2026-09-06, SUPERSEDED by -bl12 (payoff text was truncated)
+Fixes the two defects the `-bl10` in-car test found in the Missile Launch sequence.
+
+**1. The countdown had no payoff.** After the `1` the remaining steps were an IKE
+numeric clear (low-IKE only), the LED off, and a state reset — all invisible on a
+high-IKE car, so the effect just stopped. Added a launch step: tick 23 writes
+`MISSILE AWAY` to the title, held ~1.75 s. `BMBT_FUN_TICKS_END` 25 → 32 (~8 s total);
+the LED-off step moved 23 → 30 and the stand-down stays `BMBT_FUN_TICKS_END - 1`.
+
+**2. The title never came back.** The stand-down set `mainDisplay.index = 0` /
+`timeout = 0` and left the repaint to `BMBTTimerScrollDisplay`, which early-returns
+unless `playerMode == ACTIVE && displayMode == ON && METADATA_MODE != OFF`
+(`ui/bmbt.c:4241-4244`). This unit has `CONFIG_SETTING_METADATA_MODE` (`0x1D`) = `0x00`,
+so the scroller never runs and the last countdown frame stayed on screen indefinitely.
+The stand-down now writes the title itself, using the same content choice the RAD text
+handler makes (`ui/bmbt.c:3920-3925`): `LOCALE_STRING_BLUETOOTH` when metadata is off or
+playback is paused, otherwise `BMBTMainAreaRefresh()`. Deliberately **not** gated on
+`playerMode` — we overwrote the title, so we own putting it back.
+
+**This is a metadata-OFF bug, not a high-IKE bug.** High IKE only made it visible: with
+metadata on, the scroller repaints and masks it. The fix covers both configurations.
+
+Diagnosis evidence (read off the device before the fix): `GET BYTE 11` = `0xF1` → upper
+nibble `0x0F` = `IBUS_IKE_TYPE_HIGH`, so the countdown took the title path, not the
+cluster path; `GET BYTE 1D` = `0x00` = metadata off. The state machine itself was never
+stuck — `funTicks` has exactly four writers and increments unconditionally each tick.
+
+**Bench-checkable:** `VERSION` shows `-bl11`; `GET BYTE 66` still `0x01` (EEPROM survives
+the flash). **Needs the car:** that the title returns to `Bluetooth` (not merely that it
+changes), that `MISSILE AWAY` appears after the `1`, and that a second Missile Launch
+immediately after runs the whole sequence again — that last one is the real regression
+check on `funTicks` resetting.
+
+## 1.4.40-bl10 — flashed 2026-09-06, SUPERSEDED by -bl11 (tested in car, two defects)
 Hidden "Q Branch" fun menu with one item, **Missile Launch**
 (`docs/PLAN_MISSILE_LAUNCH.md`; from the "James Bond entertainment menu" idea in
 `docs/IMPROVEMENTS.md` on the mainline). Off by
@@ -31,6 +85,15 @@ a `MISSILE` CLI command; and the countdown/effect strings are plain English lite
 rather than `LOCALE_STRING_*` entries (a film gag is not worth 13-language table
 churn). LED restore is unconditional `_OFF` — there is no getter — so the LED is
 briefly off until the owning BT/HFP handler re-asserts it.
+
+Flashed 2026-09-06 via the `BOOTLOADER` latch path. Post-flash bench check passed:
+`VERSION` reports `1.4.40-bl10`, `GET BYTE 66` read `0x00` before and `0x01` after
+`SET BYTE 66 01`, `GET UI` is `Navigation` (= BMBT, `ui/cli.c:1140`), so the `007` row
+should be live. Carries the B7 AVRCP watchdog from `-bl9` (merge `ce2189d`), whose
+in-car verification is still outstanding and now transfers to this build. Last `-bl9`
+`GET ERR` reading before the flash zeroed it: 0 traps, last reset External (MCLR),
+BM83 Music Cmd w/o AVRCP 36, BM83 Command NAKs 37 (last 04 -> 01), AVRCP Recoveries 0,
+IBus TX Overflows 2, TX Abandons 0.
 
 **Bench-checkable:** `VERSION` shows `-bl10`; `007` row absent until `SET BYTE 66 01`;
 selecting Missile Launch twice fast runs one sequence. **Needs the car:** the actual

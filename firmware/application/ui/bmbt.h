@@ -132,7 +132,7 @@
  * frame per tick keeps well under the 24-slot TX ring (docs/BUGS.md A2). */
 #define BMBT_FUN_OFF 0xFF          /* funTicks idle sentinel */
 #define BMBT_FUN_TICK_MS 250
-#define BMBT_FUN_TICKS_END 25      /* 25 * 250 ms = ~6 s, restore on tick 24 */
+#define BMBT_FUN_TICKS_END 32      /* 32 * 250 ms = ~8 s, restore on tick 31 */
 
 #define BMBT_MENU_STRING_MAX_SIZE 16
 #define BMBT_METADATA_MODE_OFF 0x00

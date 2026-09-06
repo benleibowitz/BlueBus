@@ -4145,11 +4145,14 @@ void BMBTTimerMenuWrite(void *ctx)
  * BMBTTimerFunSequence()
  *     Description:
  *         "Q Branch" Missile Launch effect. Purely cosmetic: a themed BMBT
- *         title, the phone LED blinking red as "ARMED", and a 5-4-3-2-1
+ *         title, the phone LED blinking red as "ARMED", a 5-4-3-2-1
  *         countdown (low IKE -> cluster numeric field; high IKE -> title
- *         text), then everything handed back. Reached only from the hidden
- *         Q Branch menu, which is drawn only when CONFIG_SETTING_FUN_MODE is
- *         on. No vehicle actuator is touched.
+ *         text) and a "LAUNCHED" payoff, then everything restored.
+ *         Every string written here must be <= BMBT_DISPLAY_TEXT_LEN (9)
+ *         characters: BMBTGTWriteTitle() does not truncate, so anything
+ *         longer is silently cut off by the display.
+ *         Reached only from the hidden Q Branch menu, which is drawn only
+ *         when CONFIG_SETTING_FUN_MODE is on. No vehicle actuator is touched.
  *
  *         Runs on a 250 ms tick. context->funTicks is the step counter, or
  *         BMBT_FUN_OFF when idle - and while it is non-idle a second launch
@@ -4159,7 +4162,9 @@ void BMBTTimerMenuWrite(void *ctx)
  *         250 ms apart - well clear of the 24-slot TX ring (docs/BUGS.md A2).
  *         The LED restore is unconditional IBUS_TEL_LED_OFF because there is no
  *         getter; the owning BT/HFP handlers re-assert the true LED on the next
- *         state change.
+ *         state change. The title restore is an explicit write, not a hand-off
+ *         to the scroller - the scroller is gated on the metadata mode being
+ *         on and does nothing at all when it is off.
  *     Params:
  *         void *ctx - The context
  *     Returns:
@@ -4179,7 +4184,7 @@ void BMBTTimerFunSequence(void *ctx)
 
     switch (tick) {
         case 0: // t=0.00s
-            BMBTGTWriteTitle(context, "MISSILE LAUNCH", 1);
+            BMBTGTWriteTitle(context, "MISSILE", 1);
             // Hold the metadata scroller off for the duration (500 ms ticks)
             context->mainDisplay.index = 0;
             context->mainDisplay.timeout = 14;
@@ -4207,17 +4212,33 @@ void BMBTTimerFunSequence(void *ctx)
             }
             break;
         }
-        case 22: // t=5.5s
+        case 22: // t=5.5s - clear the cluster before the payoff
             if (lowIKE) {
                 IBusCommandIKENumbericDisplayClear(context->ibus);
             }
             break;
-        case 23: // t=5.75s - LED back under handler control
+        case 23: // t=5.75s - launch
+            BMBTGTWriteTitle(context, "LAUNCHED", 1);
+            context->mainDisplay.timeout = 14;
+            break;
+        case 30: // t=7.5s - LED back under handler control
             IBusCommandTELLED(context->ibus, IBUS_TEL_LED_OFF);
             break;
-        case (BMBT_FUN_TICKS_END - 1): // t=6.0s - stand down
+        case (BMBT_FUN_TICKS_END - 1): // t=7.75s - stand down
+            // Put the title back ourselves rather than handing it to the
+            // scroller: BMBTTimerScrollDisplay() early-returns when the
+            // metadata mode is off, so a hand-back leaves our text on screen
+            // for good. Same content choice the RAD text handler makes.
             context->mainDisplay.index = 0;
             context->mainDisplay.timeout = 0;
+            if (
+                ConfigGetSetting(CONFIG_SETTING_METADATA_MODE) == CONFIG_SETTING_OFF ||
+                context->bt->playbackStatus == BT_AVRCP_STATUS_PAUSED
+            ) {
+                BMBTGTWriteTitle(context, LocaleGetText(LOCALE_STRING_BLUETOOTH), 1);
+            } else {
+                BMBTMainAreaRefresh(context);
+            }
             context->funTicks = BMBT_FUN_OFF;
             break;
         default:
