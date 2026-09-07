@@ -66,6 +66,10 @@ Output hex: `firmware/application/dist/application/production/application.produc
 - EEPROM survives a flash — serial, UI mode, and all `SET` settings persist across `-blN`
   bumps. `strings` can't find the version in the ELF (PIC24 packs program-space strings);
   confirm a flash took via on-device `VERSION`, or by build-chain mtimes.
+- **`GET ERR` counters survive a flash too** — they're EEPROM info bytes, not RAM. A reading
+  taken after a flash is an accumulated total, not a fresh one (measured 2026-09-07:
+  `BM83 Music Cmd w/o AVRCP` 36 → 50 across four flashes; `IBus TX Overflows` held at 2).
+  Only `RESET BT` / `RESET IBUS` clear them. Traps and the reset reason likewise persist.
 - **The bootloader does ONE flash per fresh power-up.** Reusing an already-in-bootloader
   session handshakes (`Got Platform`) and erases, then **hangs forever after `Erasing
   Flash...`** — the retry/timeout only guards the *platform* request (`:372`); the wait for the
@@ -126,6 +130,17 @@ Output hex: `firmware/application/dist/application/production/application.produc
   `~/bluebus-capture-*.log`, hides the DEBUG flood on-screen, exit **Ctrl-]**. Label events by
   typing `mark <text>` — unknown text echoes timestamped into the log (device replies "Command
   not found", expected). The logs contain binary; use **`grep -a`** to search them.
+- **`sim/` builds the real firmware on the host — use it before burning a flash cycle.**
+  `make -C sim test` compiles the whole `lib/`, `handler/` and `ui/` tree with gcc against a
+  fake `<xc.h>`, stubbing only timer/uart/eeprom/i2c, and runs five tests. It catches far more
+  than XC16 does (`-Wall -Wextra`), and `SimBootBMBT`/`SimTick`/`SimBusInject` plus a screen
+  decoder can drive the UI headless. ⚠️ `sim/` is **untracked** — it may be absent, and it
+  lives only in whichever worktree you copied it to.
+- **The old captures are evidence — mine them instead of asking for a new drive.** Frames log
+  as `IBus: RX[n]: <src> <len> <dst> <cmd> … <chk>` with a `[ms]` timestamp, so a short script
+  over `~/bluebus-capture-*.log` yields a module inventory (which addresses ever *source* a
+  frame), real button timings, and press/release pairings. That is how "this car has no PDC"
+  and the menu-select double-fire margin were both settled without touching the car.
 
 ## Architecture orientation (for next/prev-type questions)
 
@@ -134,6 +149,23 @@ Track next/prev routing is **UI-mode dependent**, which explains several reporte
   (handled in `ui/bmbt.c`). Common path → they fail together.
 - **CD53:** the wheel arrives separately as an `MFL→TEL` event (`ui/cd53.c:606-627`); the
   radio still goes via CDC → they can fail independently.
+- **Writing to the GT screen has two silent length limits.** The title area cuts at **9**
+  characters and the menu rows at **14** (`IBUS_DATA_GT_MKIII_MAX_IDX_LEN`) — and
+  `BMBTGTWriteTitle()` does **not** truncate, it sends the string and lets the display clip
+  it. `BMBT_DISPLAY_TEXT_LEN`/`BMBT_MAIN_AREA_LEN` are both 9. Nothing warns you; a too-long
+  literal just appears cut. This cost two flash cycles on 2026-09-06.
+- **Never hand the title back to the scroller to restore it.** `BMBTTimerScrollDisplay()`
+  early-returns unless `playerMode == ACTIVE && displayMode == ON && METADATA_MODE != OFF`,
+  so on a unit with metadata off (EEPROM `0x1D` = `0x00`) it never runs and whatever you left
+  in the title stays there for good. Anything that borrows the title must write it back
+  itself — mirror the RAD text handler: `LOCALE_STRING_BLUETOOTH` when metadata is off or
+  playback is paused, else `BMBTMainAreaRefresh()`.
+- **Menu selection: one press is one release, but only just.** `BMBTTimerMenuSelection()`
+  synthesises a release if one goes missing, and is armed by a BMBT *knob-release* frame
+  while a press is pending — so the interval that races it is knob-release → select-release,
+  not press → release. Measured over 30 real selections: 61-128 ms against a ~150 ms
+  synthesis point. Duplicate selects are therefore not a concern today, but the margin is
+  ~22 ms, so re-measure before building anything that counts presses.
 - Media transport (play/pause, next/prev) now keys on **audio** ownership
   (`cdChangerFunction != IBUS_CDC_FUNC_NOT_PLAYING` = radio has the CDC selected), **not**
   display ownership — see `docs/BUGS.md` B3 (fixed 2026-07-08; the old `videoSource == INTERNAL`
@@ -190,9 +222,3 @@ Track next/prev routing is **UI-mode dependent**, which explains several reporte
   the firmware already logs the smoking guns (`TX Buffer Overflow`, `ERR_RTX`, `ERR_COL`,
   `ERR_TMO`, UART `OERR`).
 - `.venv/` is untracked and not in `.gitignore`.
-- The rtk/token-optimizer Bash hook mangles compound commands (multi-line `\`, `python -c`
-  heredocs, `find -exec`). Put non-trivial logic in a scratchpad `.sh` and run `bash script.sh`.
-- **The same hook silently swallows `ls` and `git log --graph` output** — an existing file or
-  device node reads back as "not there", and a merge commit can look like it never happened.
-  When the answer matters, use `stat -c '%s %n'` instead of `ls`, and
-  `git show --no-patch --format='%H %P %s'` instead of `git log`.
