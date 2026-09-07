@@ -32,10 +32,14 @@
 #define BMBT_MENU_SETTINGS_NAV 9
 #define BMBT_MENU_SETTINGS_TIME 10
 #define BMBT_MENU_SETTINGS_UI 11
+#define BMBT_MENU_007 12
 #define BMBT_MENU_IDX_BACK 7
 #define BMBT_MENU_IDX_DASHBOARD 0
 #define BMBT_MENU_IDX_DEVICE_SELECTION 1
 #define BMBT_MENU_IDX_SETTINGS 2
+/* Hidden "Q Branch" main-menu row (shown only when CONFIG_SETTING_FUN_MODE is on) */
+#define BMBT_MENU_IDX_007 3
+#define BMBT_MENU_IDX_007_MISSILE 0
 #define BMBT_MENU_IDX_SETTINGS_ABOUT 0
 #define BMBT_MENU_IDX_SETTINGS_AUDIO 1
 #define BMBT_MENU_IDX_SETTINGS_CALLING 2
@@ -124,6 +128,22 @@
 #define BMBT_MENU_SELECT_TIMER_INT 75
 #define BMBT_MENU_SELECT_TIMER_TIMEOUT 2
 
+/* "Q Branch" Missile Launch sequencer. 250 ms tick, ~6 s total; one I-Bus
+ * frame per tick keeps well under the 24-slot TX ring (docs/BUGS.md A2). */
+#define BMBT_FUN_OFF 0xFF          /* funTicks idle sentinel */
+/* Taps on the (inert) About firmware-version row that arm Q Branch. Must fit
+ * the 3-bit funTaps field, i.e. <= 7. */
+#define BMBT_FUN_UNLOCK_TAPS 2
+#define BMBT_FUN_TICK_MS 250
+#define BMBT_FUN_TICKS_END 35      /* 35 * 250 ms = ~8.75 s, stand down on 34 */
+/* Console rows painted during the launch. Row 0 is the menu item itself and
+ * row 7 is Back; BMBTMenu007() clears 1-6, so those rows are ours to use.
+ * Every string written to one must be <= IBUS_DATA_GT_MKIII_MAX_IDX_LEN (14). */
+#define BMBT_FUN_ROW_TARGET 1
+#define BMBT_FUN_ROW_RANGE 2
+#define BMBT_FUN_ROW_ARMED 3
+#define BMBT_FUN_ROW_AWAY 4
+
 #define BMBT_MENU_STRING_MAX_SIZE 16
 #define BMBT_METADATA_MODE_OFF 0x00
 #define BMBT_METADATA_MODE_PARTY 0x01
@@ -185,6 +205,10 @@ typedef struct BMBTContext_t {
     uint8_t navSilenced: 1;
     uint8_t navRange: 1;
     uint32_t navZoomTime;
+    uint8_t funTaskId;
+    uint8_t funTicks;               /* BMBT_FUN_OFF when idle */
+    uint8_t funTaps: 3;             /* About version-row taps so far */
+    uint8_t funUnlocked: 1;         /* Q Branch armed for this power cycle */
     UtilsAbstractDisplayValue_t mainDisplay;
 } BMBTContext_t;
 
@@ -213,6 +237,7 @@ void BMBTRADDisplayMenu(void *, uint8_t *);
 void BMBTRADUpdateMainArea(void *, uint8_t *);
 void BMBTRADScreenModeRequest(void *, uint8_t *);
 void BMBTGTScreenModeSet(void *, uint8_t *);
+void BMBTTimerFunSequence(void *);
 void BMBTTimerHeaderWrite(void *);
 void BMBTTimerMenuSelection(void *);
 void BMBTTimerMenuWrite(void *);

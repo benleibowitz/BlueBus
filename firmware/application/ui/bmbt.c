@@ -15,6 +15,7 @@
 #include "../lib/bt.h"
 #include "../lib/bt/bt_bc127.h"
 #include "../lib/bt/bt_bm83.h"
+#include "../handler/handler_common.h"
 
 static BMBTContext_t Context;
 
@@ -94,6 +95,9 @@ void BMBTInit(BT_t *bt, IBus_t *ibus)
     Context.timerMenuIntervals = BMBT_MENU_HEADER_TIMER_OFF;
     Context.menuPressedTicks = BMBT_MENU_SELECT_TIMER_OFF;
     Context.menuPressedIdx = 0;
+    Context.funTicks = BMBT_FUN_OFF;
+    Context.funTaps = 0;
+    Context.funUnlocked = 0;
     Context.mainDisplay = UtilsDisplayValueInit(
         LocaleGetText(LOCALE_STRING_BLUETOOTH),
         BMBT_DISPLAY_OFF
@@ -240,6 +244,11 @@ void BMBTInit(BT_t *bt, IBus_t *ibus)
         &Context,
         BMBT_MENU_SELECT_TIMER_INT
     );
+    Context.funTaskId = TimerRegisterScheduledTask(
+        &BMBTTimerFunSequence,
+        &Context,
+        BMBT_FUN_TICK_MS
+    );
 }
 
 /**
@@ -329,6 +338,7 @@ void BMBTDestroy()
         IBUS_EVENT_SCREEN_MODE_UPDATE,
         &BMBTRADScreenModeRequest
     );
+    TimerUnregisterScheduledTask(&BMBTTimerFunSequence);
     TimerUnregisterScheduledTask(&BMBTTimerHeaderWrite);
     TimerUnregisterScheduledTask(&BMBTTimerMenuSelection);
     TimerUnregisterScheduledTask(&BMBTTimerMenuWrite);
@@ -800,14 +810,55 @@ static void BMBTGTWriteIndex(
     IBusCommandGTWriteIndexTMC(context->ibus, index, newText);
 }
 
+/**
+ * BMBTFunAvailable()
+ *     Description:
+ *         Whether the hidden Q Branch row may be drawn and entered. Two ways
+ *         in: the secret handshake in BMBTSettingsUpdateAbout(), which arms it
+ *         in RAM for this power cycle only, or CONFIG_SETTING_FUN_MODE, which
+ *         is the persistent override meant for the bench.
+ *     Params:
+ *         BMBTContext_t *context - The context
+ *     Returns:
+ *         uint8_t - 1 when Q Branch is available
+ */
+static uint8_t BMBTFunAvailable(BMBTContext_t *context)
+{
+    if (context->funUnlocked == 1) {
+        return 1;
+    }
+    return ConfigGetSetting(CONFIG_SETTING_FUN_MODE) == CONFIG_SETTING_ON;
+}
+
 static void BMBTMenuMain(BMBTContext_t *context)
 {
     BMBTGTWriteTitleIndex(context, LocaleGetText(LOCALE_STRING_MAIN_MENU));
     BMBTGTWriteIndex(context, BMBT_MENU_IDX_DASHBOARD, LocaleGetText(LOCALE_STRING_DASHBOARD), 0);
     BMBTGTWriteIndex(context, BMBT_MENU_IDX_DEVICE_SELECTION, LocaleGetText(LOCALE_STRING_DEVICES), 0);
-    BMBTGTWriteIndex(context, BMBT_MENU_IDX_SETTINGS, LocaleGetText(LOCALE_STRING_SETTINGS), 5);
+    if (BMBTFunAvailable(context) == 1) {
+        BMBTGTWriteIndex(context, BMBT_MENU_IDX_SETTINGS, LocaleGetText(LOCALE_STRING_SETTINGS), 0);
+        BMBTGTWriteIndex(context, BMBT_MENU_IDX_007, "007", 4);
+    } else {
+        BMBTGTWriteIndex(context, BMBT_MENU_IDX_SETTINGS, LocaleGetText(LOCALE_STRING_SETTINGS), 5);
+    }
     BMBTGTBufferFlush(context);
     context->menu = BMBT_MENU_MAIN;
+}
+
+/**
+ * BMBTMenu007()
+ *     Description:
+ *         Render the hidden "Q Branch" submenu. Only reachable when
+ *         CONFIG_SETTING_FUN_MODE is on (the row that leads here is not
+ *         drawn otherwise). Cosmetic only - see BMBTTimerFunSequence().
+ */
+static void BMBTMenu007(BMBTContext_t *context)
+{
+    BMBTGTWriteTitleIndex(context, "Q Branch");
+    BMBTGTWriteIndex(context, BMBT_MENU_IDX_007_MISSILE, "Missile Launch", 6);
+    BMBTGTWriteIndex(context, BMBT_MENU_IDX_BACK, LocaleGetText(LOCALE_STRING_BACK), 0);
+    BMBTGTBufferFlush(context);
+    context->menu = BMBT_MENU_007;
 }
 
 static void BMBTMenuDashboardUpdateOBCValues(BMBTContext_t *context)
@@ -1116,6 +1167,7 @@ static void BMBTMenuSettingsAbout(BMBTContext_t *context)
     );
     BMBTGTWriteIndex(context, BMBT_MENU_IDX_BACK, LocaleGetText(LOCALE_STRING_BACK), 0);
     BMBTGTBufferFlush(context);
+    context->funTaps = 0;
     context->menu = BMBT_MENU_SETTINGS_ABOUT;
 }
 
@@ -1806,7 +1858,34 @@ static void BMBTMenuSettingsUI(BMBTContext_t *context)
 static void BMBTSettingsUpdateAbout(BMBTContext_t *context, uint8_t selectedIdx)
 {
     if (selectedIdx == BMBT_MENU_IDX_BACK) {
+        context->funTaps = 0;
         BMBTMenuSettings(context);
+        return;
+    }
+    // Secret handshake. Every other About row does nothing at all, so tapping
+    // the firmware version row is invisible until the seventh press arms Q
+    // Branch. RAM only - it re-locks at the next power up; the persistent way
+    // in stays CONFIG_SETTING_FUN_MODE. Any other row resets the count.
+    if (selectedIdx != BMBT_MENU_IDX_SETTINGS_ABOUT_FW_VERSION) {
+        context->funTaps = 0;
+        return;
+    }
+    if (context->funUnlocked == 1) {
+        return;
+    }
+    context->funTaps++;
+    if (context->funTaps >= BMBT_FUN_UNLOCK_TAPS) {
+        context->funUnlocked = 1;
+        context->funTaps = 0;
+        // Acknowledge in place - the taps are otherwise invisible. The next
+        // About draw writes the real version back over this.
+        BMBTGTWriteIndex(
+            context,
+            BMBT_MENU_IDX_SETTINGS_ABOUT_FW_VERSION,
+            "Q BRANCH ON",
+            0
+        );
+        BMBTGTBufferFlush(context);
     }
 }
 
@@ -3504,6 +3583,22 @@ void BMBTIBusMenuSelect(void *ctx, uint8_t *pkt)
                 BMBTMenuDeviceSelection(context);
             } else if (selectedIdx == BMBT_MENU_IDX_SETTINGS) {
                 BMBTMenuSettings(context);
+            } else if (
+                selectedIdx == BMBT_MENU_IDX_007 &&
+                BMBTFunAvailable(context) == 1
+            ) {
+                BMBTMenu007(context);
+            }
+        } else if (context->menu == BMBT_MENU_007) {
+            if (selectedIdx == BMBT_MENU_IDX_007_MISSILE) {
+                if (
+                    context->funTicks == BMBT_FUN_OFF &&
+                    BMBTFunAvailable(context) == 1
+                ) {
+                    context->funTicks = 0;
+                }
+            } else if (selectedIdx == BMBT_MENU_IDX_BACK) {
+                BMBTMenuMain(context);
             }
         } else if (context->menu == BMBT_MENU_DASHBOARD) {
             BMBTMenuMain(context);
@@ -4077,6 +4172,9 @@ void BMBTTimerMenuWrite(void *ctx)
                     case BMBT_MENU_SETTINGS_UI:
                         BMBTMenuSettingsUI(context);
                         break;
+                    case BMBT_MENU_007:
+                        BMBTMenu007(context);
+                        break;
                     case BMBT_MENU_NONE:
                         if (ConfigGetSetting(CONFIG_SETTING_BMBT_DEFAULT_MENU) == 0x01) {
                             BMBTMenuDashboard(context);
@@ -4091,6 +4189,182 @@ void BMBTTimerMenuWrite(void *ctx)
                 context->timerMenuIntervals++;
             }
         }
+    }
+}
+
+/**
+ * BMBTFunConsoleRow()
+ *     Description:
+ *         Paint one row of the Q Branch launch console. One row per tick
+ *         rather than the whole console at once: the I-Bus TX ring is 24
+ *         slots and drops silently on overflow (docs/BUGS.md A2), and the
+ *         rows fill in one at a time, which reads better anyway.
+ *     Params:
+ *         BMBTContext_t *context - The context
+ *         uint8_t index - The menu row index
+ *         char *text - The text to write, <= 14 characters
+ *     Returns:
+ *         void
+ */
+static void BMBTFunConsoleRow(BMBTContext_t *context, uint8_t index, char *text)
+{
+    BMBTGTWriteIndex(context, index, text, 0);
+    BMBTGTBufferFlush(context);
+}
+
+/**
+ * BMBTFunStandDown()
+ *     Description:
+ *         End the launch sequence and put back everything it borrowed: the
+ *         cluster numeric field, the telephone LED, the title and the menu
+ *         rows. Called both by the last tick and by the abort path, so that
+ *         an interrupted sequence cleans up exactly like a finished one.
+ *
+ *         The title cannot be handed to the scroller - BMBTTimerScrollDisplay()
+ *         early-returns when the metadata mode is off, so it would never
+ *         repaint. The content choice here mirrors the RAD text handler.
+ *     Params:
+ *         BMBTContext_t *context - The context
+ *     Returns:
+ *         void
+ */
+static void BMBTFunStandDown(BMBTContext_t *context)
+{
+    context->funTicks = BMBT_FUN_OFF;
+    if (ConfigGetIKEType() == IBUS_IKE_TYPE_LOW) {
+        IBusCommandIKENumbericDisplayClear(context->ibus);
+    }
+    HandlerCommonTELLEDFromBTState(context->ibus, context->bt);
+    context->mainDisplay.index = 0;
+    context->mainDisplay.timeout = 0;
+    if (
+        ConfigGetSetting(CONFIG_SETTING_METADATA_MODE) == CONFIG_SETTING_OFF ||
+        context->bt->playbackStatus == BT_AVRCP_STATUS_PAUSED
+    ) {
+        BMBTGTWriteTitle(context, LocaleGetText(LOCALE_STRING_BLUETOOTH), 1);
+    } else {
+        BMBTMainAreaRefresh(context);
+    }
+    // Repaint whatever menu we are actually on - Q Branch on a normal ending,
+    // the menu the user moved to on an abort. Goes through the menu-write
+    // timer, which spreads the row writes out instead of bursting them.
+    BMBTTriggerWriteMenu(context, BMBT_FORCE);
+}
+
+/**
+ * BMBTTimerFunSequence()
+ *     Description:
+ *         "Q Branch" Missile Launch effect. Purely cosmetic: a themed BMBT
+ *         title, the phone LED blinking red as "ARMED", a launch console
+ *         filling in across the menu rows, a 5-4-3-2-1 countdown (low IKE ->
+ *         cluster numeric field; high IKE -> title text) and a LAUNCHED
+ *         payoff, then everything restored by BMBTFunStandDown().
+ *         Every string written here must be <= BMBT_DISPLAY_TEXT_LEN (9)
+ *         characters: BMBTGTWriteTitle() does not truncate, so anything
+ *         longer is silently cut off by the display.
+ *         Reached only from the hidden Q Branch menu, which is drawn only
+ *         when CONFIG_SETTING_FUN_MODE is on. No vehicle actuator is touched.
+ *
+ *         Runs on a 250 ms tick. context->funTicks is the step counter, or
+ *         BMBT_FUN_OFF when idle - and while it is non-idle a second launch
+ *         request is dropped, which is what makes the menu-select double-fire
+ *         harmless here. Each step emits at most one I-Bus frame (a title write
+ *         on a new-UI/NAV GT costs two: the write plus BMBTGTFlushHeaderWrite),
+ *         250 ms apart - well clear of the 24-slot TX ring (docs/BUGS.md A2).
+ *         The LED restore is unconditional IBUS_TEL_LED_OFF because there is no
+ *         getter; the owning BT/HFP handlers re-assert the true LED on the next
+ *         state change. The title restore is an explicit write, not a hand-off
+ *         to the scroller - the scroller is gated on the metadata mode being
+ *         on and does nothing at all when it is off.
+ *     Params:
+ *         void *ctx - The context
+ *     Returns:
+ *         void
+ */
+void BMBTTimerFunSequence(void *ctx)
+{
+    BMBTContext_t *context = (BMBTContext_t *) ctx;
+    uint8_t tick = context->funTicks;
+    uint8_t lowIKE;
+
+    if (tick == BMBT_FUN_OFF) {
+        return;
+    }
+    // We paint over the Q Branch menu and the title, so we may only run while
+    // we still own both. If the user navigated away or the display went down,
+    // stand down rather than scribbling on whatever is there now - and stand
+    // down the same way a normal ending does, so an abort leaves no residue.
+    if (
+        context->menu != BMBT_MENU_007 ||
+        context->status.displayMode != BMBT_DISPLAY_ON
+    ) {
+        BMBTFunStandDown(context);
+        return;
+    }
+    context->funTicks++;
+    lowIKE = ConfigGetIKEType() == IBUS_IKE_TYPE_LOW;
+
+    switch (tick) {
+        case 0: // t=0.00s
+            BMBTGTWriteTitle(context, "MISSILE", 1);
+            // Hold the metadata scroller off for the duration (500 ms ticks)
+            context->mainDisplay.index = 0;
+            context->mainDisplay.timeout = 14;
+            // Stop BMBTTimerMenuWrite() repainting Q Branch over the console
+            context->timerMenuIntervals = BMBT_MENU_HEADER_TIMER_OFF;
+            break;
+        case 1: // t=0.25s - ARMED
+            if (ConfigGetTelephonyFeaturesActive() == CONFIG_SETTING_ON) {
+                IBusCommandTELLED(context->ibus, IBUS_TEL_LED_RED_BLINK);
+            }
+            break;
+        case 2: // t=0.50s - the console fills in a row at a time
+            BMBTFunConsoleRow(context, BMBT_FUN_ROW_TARGET, "TARGET LOCKED");
+            break;
+        case 3: // t=0.75s
+            BMBTFunConsoleRow(context, BMBT_FUN_ROW_RANGE, "RANGE 400M");
+            break;
+        case 4: // t=1.00s
+            BMBTFunConsoleRow(context, BMBT_FUN_ROW_ARMED, "ARMED");
+            break;
+        case 6:
+        case 10:
+        case 14:
+        case 18:
+        case 22: { // t=1.5s..5.5s - countdown 5..1 at 1 Hz
+            uint8_t n = (uint8_t) (5 - ((tick - 6) / 4));
+            if (lowIKE) {
+                IBusCommandIKENumbericDisplayWrite(
+                    context->ibus,
+                    n,
+                    IBUS_DATA_IKE_NUMERIC_X1
+                );
+            } else {
+                char line[BMBT_DISPLAY_TEXT_LEN + 1] = {0};
+                snprintf(line, sizeof(line), "LAUNCH %d", (int) n);
+                BMBTGTWriteTitle(context, line, 1);
+                context->mainDisplay.timeout = 14;
+            }
+            break;
+        }
+        case 26: // t=6.50s - clear the cluster before the payoff
+            if (lowIKE) {
+                IBusCommandIKENumbericDisplayClear(context->ibus);
+            }
+            break;
+        case 27: // t=6.75s - launch
+            BMBTGTWriteTitle(context, "LAUNCHED", 1);
+            context->mainDisplay.timeout = 14;
+            break;
+        case 28: // t=7.00s - the sequence ends on the launch
+            BMBTFunConsoleRow(context, BMBT_FUN_ROW_AWAY, "MISSILE AWAY");
+            break;
+        case (BMBT_FUN_TICKS_END - 1): // t=8.50s - stand down
+            BMBTFunStandDown(context);
+            break;
+        default:
+            // idle tick between actions
+            break;
     }
 }
 

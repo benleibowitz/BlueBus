@@ -1051,11 +1051,7 @@ void HandlerIBusIKEIgnitionStatus(void *ctx, uint8_t *pkt)
             ) {
                 IBusCommandTELLED(context->ibus, IBUS_TEL_LED_RED_BLINK);
             } else {
-                if (context->bt->status == BT_STATUS_DISCONNECTED) {
-                    IBusCommandTELLED(context->ibus, IBUS_TEL_LED_RED_ON);
-                } else {
-                    IBusCommandTELLED(context->ibus, IBUS_TEL_LED_GREEN_ON);
-                }
+                HandlerCommonTELLEDFromBTState(context->ibus, context->bt);
             }
         }
        IBusCommandIKEOBCControl(

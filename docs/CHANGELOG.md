@@ -7,7 +7,210 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
-## 1.4.40-bl9 — flashed 2026-09-05 (current), NOT YET VERIFIED IN CAR
+## 1.4.40-bl15 — flashed 2026-09-07 (current on device), NOT YET VERIFIED IN CAR
+`BMBT_FUN_UNLOCK_TAPS` 7 → 2. The seven-tap handshake was confirmed working in the
+car on `-bl14`; two taps is simply nicer to perform. Nothing else changed.
+
+Two taps is still safe against an accidental unlock: the double-fire fallback cannot
+reach this gesture (measured in the `-bl14` entry — worst-case 128 ms against a
+~150 ms synthesis point), so one press is one tap and a stray press cannot arm it
+alone. It is, of course, a smaller secret than seven.
+
+**Bench-verified:** `VERSION` reports `1.4.40-bl15`; EEPROM `0x66` still `0x00`, so
+the handshake remains the only way to the `007` row. **Needs the car:** that two taps
+arm it — plus everything `-bl13` still owes, which has never been driven: the console
+pacing, Back-mid-run abort, and a second launch replaying.
+
+## 1.4.40-bl14 — flashed 2026-09-07, handshake verified in car, superseded by -bl15
+Carries everything in `-bl13` (never flashed — the unit was disconnected) plus a
+secret handshake for the Q Branch row. Flashed 2026-09-07; `VERSION` reports
+`1.4.40-bl14` and EEPROM `0x66` was cleared to `0x00` (read back to confirm), so the
+handshake is now the only way to reach the `007` row.
+
+**Tap the About firmware-version row seven times.** Every row on Settings > About
+except Back is inert (`BMBTSettingsUpdateAbout()` only ever handled Back), so the
+taps are invisible until the seventh arms Q Branch. The seventh press overwrites
+that row with `Q BRANCH ON` as acknowledgement; the next About draw writes the real
+version back over it, so no restore logic is needed. Any other row in About, or
+Back, resets the count, as does re-entering the menu.
+
+The unlock is **RAM only** (`funUnlocked`, 1 bit) — it re-locks at every power up,
+which is the point. `CONFIG_SETTING_FUN_MODE` (EEPROM `0x66`) is unchanged and
+remains the persistent override for bench work; `BMBTFunAvailable()` is now the
+single test both paths go through, replacing the three scattered
+`ConfigGetSetting(CONFIG_SETTING_FUN_MODE)` checks.
+
+Long-press was considered and rejected again: there is still no press-duration
+logic in `ui/bmbt.c` (`menuPressedTicks` is a 3-bit missing-release fallback, not a
+hold timer), and a new gesture would inherit the unfixed `BMBTIBusMenuSelect`
+double-fire race.
+
+**The double-fire race does not reach this gesture — measured, not assumed.** The
+fallback that could synthesise a duplicate release (`BMBTTimerMenuSelection`,
+`ui/bmbt.c:4101`) is armed only by a BMBT knob-release frame arriving while a press
+is pending (`:3149-3155`), so the interval that races it is knob-release →
+select-release, not select-press → select-release. Across all 30 real menu
+selections in `~/bluebus-capture-*.log`: min 61 ms, median 80 ms, max 128 ms,
+against a synthesis point of ~150 ms (2 ticks × `BMBT_MENU_SELECT_TIMER_INT` 75 ms,
+timer reset on arm). Zero of 30 would double-fire; worst-case margin 22 ms. Seven
+taps is therefore seven physical presses. The margin is thin enough to re-measure if
+the gesture ever feels inconsistent, but no de-dupe is warranted today.
+
+⚠️ **To test the handshake at all, clear the override first:** `SET BYTE 66 00`.
+The bench unit has had `0x66 = 0x01` since -bl10, which makes the row visible
+unconditionally and would mask the whole feature.
+
+**`GET ERR` counters survive a flash — they are EEPROM info bytes, not RAM.**
+Measured across this session: `BM83 Music Cmd w/o AVRCP` read 36 before the `-bl10`
+flash and 50 after the `-bl14` flash, having accumulated straight through four
+flashes; `IBus TX Overflows` held at 2 throughout. An earlier note in the `-bl11`
+entry implied a flash zeroed them, which was wrong. Only `RESET BT` / `RESET IBUS`
+clear the breadcrumbs, so capture them before running those, not before a flash.
+
+**Bench-checkable:** `VERSION` shows `-bl14`; with `0x66 = 0x00` the `007` row is
+absent from the main menu until the handshake. **Needs the car:** the tap count,
+the `Q BRANCH ON` acknowledgement, that the row appears on returning to the main
+menu, that it is gone after a power cycle — plus everything `-bl13` still owes
+(console pacing, Back-mid-run abort, second launch replays).
+
+## 1.4.40-bl13 — built 2026-09-06, RETIRED UNFLASHED (rolled into -bl14)
+Missile Launch grows a launch console, loses its blind LED restore, and gains an
+abort path. Built and host-tested only — the unit was disconnected before it could
+be flashed, so `-bl12` is still what is running.
+
+**Launch console.** The Q Branch menu rows are a far bigger canvas than the 9-char
+title, so the sequence now paints them: `TARGET LOCKED` / `RANGE 400M` / `ARMED`
+during the arm, `MISSILE AWAY` after the launch. One row per tick, never a burst —
+the TX ring is 24 slots and drops silently (`docs/BUGS.md` A2). Every string is
+<= `IBUS_DATA_GT_MKIII_MAX_IDX_LEN` (14), the row-canvas equivalent of the 9-char
+title limit that clipped `-bl11`.
+
+**Abort path (this was a real bug).** The sequence painted the title every tick
+regardless of where the user had navigated: select Missile Launch, press Back, and
+the countdown kept scribbling over whatever menu was on screen. `BMBTTimerFunSequence`
+now bails when `menu != BMBT_MENU_007` or the display is off — and routes that through
+the same `BMBTFunStandDown()` a normal ending uses, so an abort cannot leave residue
+either. `BMBTTimerMenuWrite` is also disarmed at tick 0 so it cannot repaint Q Branch
+over the console mid-flight.
+
+**LED restored from real state.** `IBUS_TEL_LED_OFF` was a documented wart — there is
+no getter, so the sequence handed the LED back dark and waited for a BT event to fix
+it. The mapping in `handler_ibus.c:1047-1060` is now extracted as
+`HandlerCommonTELLEDFromBTState()` in `handler_common.c` and called from both places,
+so the two cannot drift. The arming blink is also skipped when telephony features are
+off, keeping it symmetric with the restore.
+
+Timing: `BMBT_FUN_TICKS_END` 32 → 35 (~8.75 s), stand-down on 34. An `IMPACT` beat was
+built and then cut — `LAUNCHED` at t=6.75 s with `MISSILE AWAY` below it is the ending,
+held 1.5 s.
+
+**Verification so far:** compiles clean under XC16 and under the host simulator's
+`-Wall -Wextra`; all five `sim` tests still pass. The tick map and the abort are
+**unverified** — there is no end-to-end sim test of the sequence, and it has not run
+on hardware. **Needs the car:** the console pacing (three rows across 750 ms may read
+as a snap), that Back mid-run restores title, rows and LED, and that a second launch
+still replays.
+
+Also settled while planning further items: **this car has no PDC.** Across all nine
+`~/bluebus-capture-*.log` files, `0x60` sources zero frames — the only traffic is the
+IKE broadcasting to it with no reply — so `moduleStatus.PDC` has never been set. Any
+future effect built on parking-sensor data is dead unless a reverse-gear capture proves
+otherwise.
+
+## 1.4.40-bl12 — flashed 2026-09-06 (current on device), verified in car
+Text-only follow-up to `-bl11`: the effect strings were too long for the title field.
+
+In-car, `-bl11`'s payoff rendered as `MISSILE A` — the GT title area cuts at **9**
+characters and `BMBTGTWriteTitle()` does not truncate, it just sends the string and lets
+the display cut it. `BMBT_DISPLAY_TEXT_LEN` / `BMBT_MAIN_AREA_LEN` (`ui/bmbt.h:17,117`)
+were already 9; nothing enforced it on a literal. The countdown (`LAUNCH 5`, 8 chars) fit,
+which is why only the payoff was reported — but tick 0's `MISSILE LAUNCH` had been showing
+as `MISSILE L` since `-bl10` for the same reason.
+
+- tick 0 payoff `MISSILE LAUNCH` → `MISSILE` (7)
+- tick 23 payoff `MISSILE AWAY` → `LAUNCHED` (8), which also reads as the tail of the
+  `LAUNCH 5 … LAUNCH 1` countdown
+
+The 9-character ceiling is now stated in the `BMBTTimerFunSequence()` header comment, next
+to the strings it governs — the next fun item will hit this otherwise.
+
+**Bench-checkable:** `VERSION` shows `-bl12`; `GET BYTE 66` still `0x01`.
+**Needs the car:** that no string is clipped, and the `-bl11` checks still hold (title
+returns to `Bluetooth`; a second Missile Launch replays the whole sequence).
+
+## 1.4.40-bl11 — flashed 2026-09-06, SUPERSEDED by -bl12 (payoff text was truncated)
+Fixes the two defects the `-bl10` in-car test found in the Missile Launch sequence.
+
+**1. The countdown had no payoff.** After the `1` the remaining steps were an IKE
+numeric clear (low-IKE only), the LED off, and a state reset — all invisible on a
+high-IKE car, so the effect just stopped. Added a launch step: tick 23 writes
+`MISSILE AWAY` to the title, held ~1.75 s. `BMBT_FUN_TICKS_END` 25 → 32 (~8 s total);
+the LED-off step moved 23 → 30 and the stand-down stays `BMBT_FUN_TICKS_END - 1`.
+
+**2. The title never came back.** The stand-down set `mainDisplay.index = 0` /
+`timeout = 0` and left the repaint to `BMBTTimerScrollDisplay`, which early-returns
+unless `playerMode == ACTIVE && displayMode == ON && METADATA_MODE != OFF`
+(`ui/bmbt.c:4241-4244`). This unit has `CONFIG_SETTING_METADATA_MODE` (`0x1D`) = `0x00`,
+so the scroller never runs and the last countdown frame stayed on screen indefinitely.
+The stand-down now writes the title itself, using the same content choice the RAD text
+handler makes (`ui/bmbt.c:3920-3925`): `LOCALE_STRING_BLUETOOTH` when metadata is off or
+playback is paused, otherwise `BMBTMainAreaRefresh()`. Deliberately **not** gated on
+`playerMode` — we overwrote the title, so we own putting it back.
+
+**This is a metadata-OFF bug, not a high-IKE bug.** High IKE only made it visible: with
+metadata on, the scroller repaints and masks it. The fix covers both configurations.
+
+Diagnosis evidence (read off the device before the fix): `GET BYTE 11` = `0xF1` → upper
+nibble `0x0F` = `IBUS_IKE_TYPE_HIGH`, so the countdown took the title path, not the
+cluster path; `GET BYTE 1D` = `0x00` = metadata off. The state machine itself was never
+stuck — `funTicks` has exactly four writers and increments unconditionally each tick.
+
+**Bench-checkable:** `VERSION` shows `-bl11`; `GET BYTE 66` still `0x01` (EEPROM survives
+the flash). **Needs the car:** that the title returns to `Bluetooth` (not merely that it
+changes), that `MISSILE AWAY` appears after the `1`, and that a second Missile Launch
+immediately after runs the whole sequence again — that last one is the real regression
+check on `funTicks` resetting.
+
+## 1.4.40-bl10 — flashed 2026-09-06, SUPERSEDED by -bl11 (tested in car, two defects)
+Hidden "Q Branch" fun menu with one item, **Missile Launch**
+(`docs/PLAN_MISSILE_LAUNCH.md`; from the "James Bond entertainment menu" idea in
+`docs/IMPROVEMENTS.md` on the mainline). Off by
+default: a new EEPROM setting `CONFIG_SETTING_FUN_MODE` at `0x66` gates it, and only
+`0x01` counts as on so a zeroed cell and a virgin `0xFF` both read as off — no
+`upgrade.c` migration. Enable with `SET BYTE 66 01`; the `007` row then appears on the
+BMBT main menu (index 3) leading to a `Q Branch` submenu.
+
+Selecting Missile Launch runs a ~6 s cosmetic sequence on a 5th BMBT scheduled task
+(`BMBTTimerFunSequence`, 250 ms tick, registered once, early-returns when idle):
+BMBT title `MISSILE LAUNCH` → phone LED red-blink as "ARMED" → 5‑4‑3‑2‑1 countdown
+(low IKE → cluster numeric field via `IBusCommandIKENumbericDisplayWrite`; high IKE →
+`LAUNCH n` in the title) → cluster clear + LED to `IBUS_TEL_LED_OFF` → title handed
+back to the scroller. One I-Bus frame per tick (well under the 24-slot TX ring,
+`docs/BUGS.md` A2). **No vehicle actuator is touched.** `funTicks != BMBT_FUN_OFF`
+drops a repeat selection, which also absorbs the known `BMBTIBusMenuSelect`
+double-fire.
+
+Departs from `PLAN_MISSILE_LAUNCH.md` in two ways, deliberately: it's a menu item, not
+a `MISSILE` CLI command; and the countdown/effect strings are plain English literals
+rather than `LOCALE_STRING_*` entries (a film gag is not worth 13-language table
+churn). LED restore is unconditional `_OFF` — there is no getter — so the LED is
+briefly off until the owning BT/HFP handler re-asserts it.
+
+Flashed 2026-09-06 via the `BOOTLOADER` latch path. Post-flash bench check passed:
+`VERSION` reports `1.4.40-bl10`, `GET BYTE 66` read `0x00` before and `0x01` after
+`SET BYTE 66 01`, `GET UI` is `Navigation` (= BMBT, `ui/cli.c:1140`), so the `007` row
+should be live. Carries the B7 AVRCP watchdog from `-bl9` (merge `ce2189d`), whose
+in-car verification is still outstanding and now transfers to this build. Last `-bl9`
+`GET ERR` reading taken before the flash: 0 traps, last reset External (MCLR),
+BM83 Music Cmd w/o AVRCP 36, BM83 Command NAKs 37 (last 04 -> 01), AVRCP Recoveries 0,
+IBus TX Overflows 2, TX Abandons 0.
+
+**Bench-checkable:** `VERSION` shows `-bl10`; `007` row absent until `SET BYTE 66 01`;
+selecting Missile Launch twice fast runs one sequence. **Needs the car:** the actual
+countdown (live IKE) and the red LED blink (ANZV), and that the sequence leaves no
+residue.
+
+## 1.4.40-bl9 — flashed 2026-09-05 (current on device), NOT YET VERIFIED IN CAR
 B7/H1 AVRCP half-connection recovery. Rebased onto the 1.4.40 sync; it was written against
 1.4.35 and originally called itself `-bl7`, which the upstream sync has since taken. It was
 then built once as `-bl8`, but a code review changed the watchdog's semantics before that hex
