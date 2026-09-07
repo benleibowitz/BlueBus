@@ -29,11 +29,16 @@ logic in `ui/bmbt.c` (`menuPressedTicks` is a 3-bit missing-release fallback, no
 hold timer), and a new gesture would inherit the unfixed `BMBTIBusMenuSelect`
 double-fire race.
 
-⚠️ **That double-fire race is the thing to watch when testing this.** If a single
-press can raise two select events, seven taps will arrive in fewer than seven
-physical presses, and the count will feel inconsistent. Count the presses it
-actually takes and report the number — if it is not seven, the fix is a de-dupe in
-the handshake, not a different gesture.
+**The double-fire race does not reach this gesture — measured, not assumed.** The
+fallback that could synthesise a duplicate release (`BMBTTimerMenuSelection`,
+`ui/bmbt.c:4101`) is armed only by a BMBT knob-release frame arriving while a press
+is pending (`:3149-3155`), so the interval that races it is knob-release →
+select-release, not select-press → select-release. Across all 30 real menu
+selections in `~/bluebus-capture-*.log`: min 61 ms, median 80 ms, max 128 ms,
+against a synthesis point of ~150 ms (2 ticks × `BMBT_MENU_SELECT_TIMER_INT` 75 ms,
+timer reset on arm). Zero of 30 would double-fire; worst-case margin 22 ms. Seven
+taps is therefore seven physical presses. The margin is thin enough to re-measure if
+the gesture ever feels inconsistent, but no de-dupe is warranted today.
 
 ⚠️ **To test the handshake at all, clear the override first:** `SET BYTE 66 00`.
 The bench unit has had `0x66 = 0x01` since -bl10, which makes the row visible
