@@ -7,9 +7,11 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
-## 1.4.40-bl14 — built 2026-09-07, NOT FLASHED, NOT VERIFIED
+## 1.4.40-bl14 — flashed 2026-09-07 (current on device), NOT YET VERIFIED IN CAR
 Carries everything in `-bl13` (never flashed — the unit was disconnected) plus a
-secret handshake for the Q Branch row.
+secret handshake for the Q Branch row. Flashed 2026-09-07; `VERSION` reports
+`1.4.40-bl14` and EEPROM `0x66` was cleared to `0x00` (read back to confirm), so the
+handshake is now the only way to reach the `007` row.
 
 **Tap the About firmware-version row seven times.** Every row on Settings > About
 except Back is inert (`BMBTSettingsUpdateAbout()` only ever handled Back), so the
@@ -43,6 +45,13 @@ the gesture ever feels inconsistent, but no de-dupe is warranted today.
 ⚠️ **To test the handshake at all, clear the override first:** `SET BYTE 66 00`.
 The bench unit has had `0x66 = 0x01` since -bl10, which makes the row visible
 unconditionally and would mask the whole feature.
+
+**`GET ERR` counters survive a flash — they are EEPROM info bytes, not RAM.**
+Measured across this session: `BM83 Music Cmd w/o AVRCP` read 36 before the `-bl10`
+flash and 50 after the `-bl14` flash, having accumulated straight through four
+flashes; `IBus TX Overflows` held at 2 throughout. An earlier note in the `-bl11`
+entry implied a flash zeroed them, which was wrong. Only `RESET BT` / `RESET IBUS`
+clear the breadcrumbs, so capture them before running those, not before a flash.
 
 **Bench-checkable:** `VERSION` shows `-bl14`; with `0x66 = 0x00` the `007` row is
 absent from the main menu until the handshake. **Needs the car:** the tap count,
@@ -178,7 +187,7 @@ Flashed 2026-09-06 via the `BOOTLOADER` latch path. Post-flash bench check passe
 `SET BYTE 66 01`, `GET UI` is `Navigation` (= BMBT, `ui/cli.c:1140`), so the `007` row
 should be live. Carries the B7 AVRCP watchdog from `-bl9` (merge `ce2189d`), whose
 in-car verification is still outstanding and now transfers to this build. Last `-bl9`
-`GET ERR` reading before the flash zeroed it: 0 traps, last reset External (MCLR),
+`GET ERR` reading taken before the flash: 0 traps, last reset External (MCLR),
 BM83 Music Cmd w/o AVRCP 36, BM83 Command NAKs 37 (last 04 -> 01), AVRCP Recoveries 0,
 IBus TX Overflows 2, TX Abandons 0.
 
