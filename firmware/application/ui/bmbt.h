@@ -131,6 +131,9 @@
 /* "Q Branch" Missile Launch sequencer. 250 ms tick, ~6 s total; one I-Bus
  * frame per tick keeps well under the 24-slot TX ring (docs/BUGS.md A2). */
 #define BMBT_FUN_OFF 0xFF          /* funTicks idle sentinel */
+/* Taps on the (inert) About firmware-version row that arm Q Branch. Must fit
+ * the 3-bit funTaps field, i.e. <= 7. */
+#define BMBT_FUN_UNLOCK_TAPS 7
 #define BMBT_FUN_TICK_MS 250
 #define BMBT_FUN_TICKS_END 35      /* 35 * 250 ms = ~8.75 s, stand down on 34 */
 /* Console rows painted during the launch. Row 0 is the menu item itself and
@@ -204,6 +207,8 @@ typedef struct BMBTContext_t {
     uint32_t navZoomTime;
     uint8_t funTaskId;
     uint8_t funTicks;               /* BMBT_FUN_OFF when idle */
+    uint8_t funTaps: 3;             /* About version-row taps so far */
+    uint8_t funUnlocked: 1;         /* Q Branch armed for this power cycle */
     UtilsAbstractDisplayValue_t mainDisplay;
 } BMBTContext_t;
 

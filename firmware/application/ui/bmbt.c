@@ -96,6 +96,8 @@ void BMBTInit(BT_t *bt, IBus_t *ibus)
     Context.menuPressedTicks = BMBT_MENU_SELECT_TIMER_OFF;
     Context.menuPressedIdx = 0;
     Context.funTicks = BMBT_FUN_OFF;
+    Context.funTaps = 0;
+    Context.funUnlocked = 0;
     Context.mainDisplay = UtilsDisplayValueInit(
         LocaleGetText(LOCALE_STRING_BLUETOOTH),
         BMBT_DISPLAY_OFF
@@ -808,12 +810,32 @@ static void BMBTGTWriteIndex(
     IBusCommandGTWriteIndexTMC(context->ibus, index, newText);
 }
 
+/**
+ * BMBTFunAvailable()
+ *     Description:
+ *         Whether the hidden Q Branch row may be drawn and entered. Two ways
+ *         in: the secret handshake in BMBTSettingsUpdateAbout(), which arms it
+ *         in RAM for this power cycle only, or CONFIG_SETTING_FUN_MODE, which
+ *         is the persistent override meant for the bench.
+ *     Params:
+ *         BMBTContext_t *context - The context
+ *     Returns:
+ *         uint8_t - 1 when Q Branch is available
+ */
+static uint8_t BMBTFunAvailable(BMBTContext_t *context)
+{
+    if (context->funUnlocked == 1) {
+        return 1;
+    }
+    return ConfigGetSetting(CONFIG_SETTING_FUN_MODE) == CONFIG_SETTING_ON;
+}
+
 static void BMBTMenuMain(BMBTContext_t *context)
 {
     BMBTGTWriteTitleIndex(context, LocaleGetText(LOCALE_STRING_MAIN_MENU));
     BMBTGTWriteIndex(context, BMBT_MENU_IDX_DASHBOARD, LocaleGetText(LOCALE_STRING_DASHBOARD), 0);
     BMBTGTWriteIndex(context, BMBT_MENU_IDX_DEVICE_SELECTION, LocaleGetText(LOCALE_STRING_DEVICES), 0);
-    if (ConfigGetSetting(CONFIG_SETTING_FUN_MODE) == CONFIG_SETTING_ON) {
+    if (BMBTFunAvailable(context) == 1) {
         BMBTGTWriteIndex(context, BMBT_MENU_IDX_SETTINGS, LocaleGetText(LOCALE_STRING_SETTINGS), 0);
         BMBTGTWriteIndex(context, BMBT_MENU_IDX_007, "007", 4);
     } else {
@@ -1145,6 +1167,7 @@ static void BMBTMenuSettingsAbout(BMBTContext_t *context)
     );
     BMBTGTWriteIndex(context, BMBT_MENU_IDX_BACK, LocaleGetText(LOCALE_STRING_BACK), 0);
     BMBTGTBufferFlush(context);
+    context->funTaps = 0;
     context->menu = BMBT_MENU_SETTINGS_ABOUT;
 }
 
@@ -1835,7 +1858,34 @@ static void BMBTMenuSettingsUI(BMBTContext_t *context)
 static void BMBTSettingsUpdateAbout(BMBTContext_t *context, uint8_t selectedIdx)
 {
     if (selectedIdx == BMBT_MENU_IDX_BACK) {
+        context->funTaps = 0;
         BMBTMenuSettings(context);
+        return;
+    }
+    // Secret handshake. Every other About row does nothing at all, so tapping
+    // the firmware version row is invisible until the seventh press arms Q
+    // Branch. RAM only - it re-locks at the next power up; the persistent way
+    // in stays CONFIG_SETTING_FUN_MODE. Any other row resets the count.
+    if (selectedIdx != BMBT_MENU_IDX_SETTINGS_ABOUT_FW_VERSION) {
+        context->funTaps = 0;
+        return;
+    }
+    if (context->funUnlocked == 1) {
+        return;
+    }
+    context->funTaps++;
+    if (context->funTaps >= BMBT_FUN_UNLOCK_TAPS) {
+        context->funUnlocked = 1;
+        context->funTaps = 0;
+        // Acknowledge in place - the taps are otherwise invisible. The next
+        // About draw writes the real version back over this.
+        BMBTGTWriteIndex(
+            context,
+            BMBT_MENU_IDX_SETTINGS_ABOUT_FW_VERSION,
+            "Q BRANCH ON",
+            0
+        );
+        BMBTGTBufferFlush(context);
     }
 }
 
@@ -3535,7 +3585,7 @@ void BMBTIBusMenuSelect(void *ctx, uint8_t *pkt)
                 BMBTMenuSettings(context);
             } else if (
                 selectedIdx == BMBT_MENU_IDX_007 &&
-                ConfigGetSetting(CONFIG_SETTING_FUN_MODE) == CONFIG_SETTING_ON
+                BMBTFunAvailable(context) == 1
             ) {
                 BMBTMenu007(context);
             }
@@ -3543,7 +3593,7 @@ void BMBTIBusMenuSelect(void *ctx, uint8_t *pkt)
             if (selectedIdx == BMBT_MENU_IDX_007_MISSILE) {
                 if (
                     context->funTicks == BMBT_FUN_OFF &&
-                    ConfigGetSetting(CONFIG_SETTING_FUN_MODE) == CONFIG_SETTING_ON
+                    BMBTFunAvailable(context) == 1
                 ) {
                     context->funTicks = 0;
                 }

@@ -7,7 +7,45 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
-## 1.4.40-bl13 — built 2026-09-06, NOT FLASHED, NOT VERIFIED
+## 1.4.40-bl14 — built 2026-09-07, NOT FLASHED, NOT VERIFIED
+Carries everything in `-bl13` (never flashed — the unit was disconnected) plus a
+secret handshake for the Q Branch row.
+
+**Tap the About firmware-version row seven times.** Every row on Settings > About
+except Back is inert (`BMBTSettingsUpdateAbout()` only ever handled Back), so the
+taps are invisible until the seventh arms Q Branch. The seventh press overwrites
+that row with `Q BRANCH ON` as acknowledgement; the next About draw writes the real
+version back over it, so no restore logic is needed. Any other row in About, or
+Back, resets the count, as does re-entering the menu.
+
+The unlock is **RAM only** (`funUnlocked`, 1 bit) — it re-locks at every power up,
+which is the point. `CONFIG_SETTING_FUN_MODE` (EEPROM `0x66`) is unchanged and
+remains the persistent override for bench work; `BMBTFunAvailable()` is now the
+single test both paths go through, replacing the three scattered
+`ConfigGetSetting(CONFIG_SETTING_FUN_MODE)` checks.
+
+Long-press was considered and rejected again: there is still no press-duration
+logic in `ui/bmbt.c` (`menuPressedTicks` is a 3-bit missing-release fallback, not a
+hold timer), and a new gesture would inherit the unfixed `BMBTIBusMenuSelect`
+double-fire race.
+
+⚠️ **That double-fire race is the thing to watch when testing this.** If a single
+press can raise two select events, seven taps will arrive in fewer than seven
+physical presses, and the count will feel inconsistent. Count the presses it
+actually takes and report the number — if it is not seven, the fix is a de-dupe in
+the handshake, not a different gesture.
+
+⚠️ **To test the handshake at all, clear the override first:** `SET BYTE 66 00`.
+The bench unit has had `0x66 = 0x01` since -bl10, which makes the row visible
+unconditionally and would mask the whole feature.
+
+**Bench-checkable:** `VERSION` shows `-bl14`; with `0x66 = 0x00` the `007` row is
+absent from the main menu until the handshake. **Needs the car:** the tap count,
+the `Q BRANCH ON` acknowledgement, that the row appears on returning to the main
+menu, that it is gone after a power cycle — plus everything `-bl13` still owes
+(console pacing, Back-mid-run abort, second launch replays).
+
+## 1.4.40-bl13 — built 2026-09-06, RETIRED UNFLASHED (rolled into -bl14)
 Missile Launch grows a launch console, loses its blind LED restore, and gains an
 abort path. Built and host-tested only — the unit was disconnected before it could
 be flashed, so `-bl12` is still what is running.
