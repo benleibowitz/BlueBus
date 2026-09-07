@@ -7,7 +7,21 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
-## 1.4.40-bl14 — flashed 2026-09-07 (current on device), NOT YET VERIFIED IN CAR
+## 1.4.40-bl15 — flashed 2026-09-07 (current on device), NOT YET VERIFIED IN CAR
+`BMBT_FUN_UNLOCK_TAPS` 7 → 2. The seven-tap handshake was confirmed working in the
+car on `-bl14`; two taps is simply nicer to perform. Nothing else changed.
+
+Two taps is still safe against an accidental unlock: the double-fire fallback cannot
+reach this gesture (measured in the `-bl14` entry — worst-case 128 ms against a
+~150 ms synthesis point), so one press is one tap and a stray press cannot arm it
+alone. It is, of course, a smaller secret than seven.
+
+**Bench-verified:** `VERSION` reports `1.4.40-bl15`; EEPROM `0x66` still `0x00`, so
+the handshake remains the only way to the `007` row. **Needs the car:** that two taps
+arm it — plus everything `-bl13` still owes, which has never been driven: the console
+pacing, Back-mid-run abort, and a second launch replaying.
+
+## 1.4.40-bl14 — flashed 2026-09-07, handshake verified in car, superseded by -bl15
 Carries everything in `-bl13` (never flashed — the unit was disconnected) plus a
 secret handshake for the Q Branch row. Flashed 2026-09-07; `VERSION` reports
 `1.4.40-bl14` and EEPROM `0x66` was cleared to `0x00` (read back to confirm), so the

@@ -133,7 +133,7 @@
 #define BMBT_FUN_OFF 0xFF          /* funTicks idle sentinel */
 /* Taps on the (inert) About firmware-version row that arm Q Branch. Must fit
  * the 3-bit funTaps field, i.e. <= 7. */
-#define BMBT_FUN_UNLOCK_TAPS 7
+#define BMBT_FUN_UNLOCK_TAPS 2
 #define BMBT_FUN_TICK_MS 250
 #define BMBT_FUN_TICKS_END 35      /* 35 * 250 ms = ~8.75 s, stand down on 34 */
 /* Console rows painted during the launch. Row 0 is the menu item itself and
