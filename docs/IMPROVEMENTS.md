@@ -286,3 +286,108 @@ correctly; the recent ACL-disconnect / device-index fixes still hold on both.
 - Bump `mappings.h:116-118` and add an `upgrade.c` migration block if EEPROM layout changes
   (see `RELEASING.md`).
 - Don't claim a fix works without the verification step for that item actually passing.
+
+---
+
+## Fun enhancements — grouped by cost
+
+The current build leaves real headroom: ~17% of program memory and ~16% of data RAM
+unused. There is room to play with. These are ordered roughly by what they'd actually
+cost, from nearly-free diagnostics to features that need a drive to enjoy.
+
+### Diagnostics — highest leverage, given how this project actually goes
+
+**An on-device flight recorder.** A RAM ring buffer of the last N events (I-Bus frames,
+BT state transitions, ignition edges) with millis timestamps, dumpable via a `GET TRACE`
+CLI command. Every hard bug in this repo — B7, B8, the frame-loss cluster, the
+six-times-firing comfort unlock — has needed a laptop in the passenger seat at the exact
+moment it misbehaved. A trace buffer inverts that: drive normally, and when something
+goes wrong, plug in afterwards and read the tape. Flush the tail to EEPROM on a trap so
+it survives a reset. This is the single thing I'd build first.
+
+**Host-side tests for the pure parsers.** `lib/ibus.c` frame assembly and `bt_bm83.c`
+event decoding are ordinary byte-in/struct-out functions — compile them for x86 with a
+stub UART and test them on a laptop in milliseconds. It's already in Tier 2 #3, and it's
+the kind of harness that catches exactly the class of bug the review just found in the
+watchdog (state-machine logic that's wrong in a way no compiler warns about). Pairs
+naturally with a fuzzer throwing malformed frames at the parser.
+
+**A bus self-test.** `TEST BUS` pings the known modules (RAD, GT, IKE, GM) and prints who
+answered. Turns the "is BlueBus deaf, or is the wiring open?" question into one command
+instead of an inference chain from `ERR_RTX`.
+
+### Tooling — no firmware risk at all
+
+**A WebSerial config UI.** Chrome can open `/dev/ttyUSB0` at 115200 8N1 directly from a
+web page, which means a static HTML file could drive the *existing* CLI: every `SET` as a
+labelled control, `GET ERR` as a live dashboard with the trap counters and BT breadcrumbs,
+`BT LIST` as a real device list. Zero firmware changes, no venv, no `chmod a+rw`, works
+from a phone with a USB-OTG cable. Given how much of this session was spent on
+serial-port logistics, the payoff is disproportionate to the effort.
+
+**One-shot flash.** Wrap the `BOOTLOADER` latch → flash → `VERSION`-verify sequence into a
+single command that also refuses to proceed if `FIRMWARE_FORK_TAG` matches what's already
+on the device. Also worth fixing the "Could not write build date" failure so `--getbuild`
+becomes trustworthy instead of a known-stale trap.
+
+### Features — the genuinely fun ones
+
+**Sync the car's clock from the phone.** The IKE clock drifts and resets after a battery
+pull; the phone always knows the real time. Set it silently on connect. Small,
+self-contained, and the kind of thing you'd notice every single time you get in the car.
+
+**Notification readout via MAP.** There's already a `BM83_DATA_BTM_STATUS_MAP_CONN` case
+sitting in the BM83 event handler, so the profile is partly wired. Incoming texts on the
+BMBT or MID would be a real feature.
+
+**Steering-wheel long-press gestures.** A short press stays next/prev; a long press
+triggers Siri/Google via HFP voice-command initiation, or jumps to a favourite playlist.
+Cheap to add, and the MFL events are already routed per UI mode.
+
+**Marquee scrolling for long track titles.** The MID's ~14-character window truncates most
+real song names.
+
+**Speed-dependent volume.** Read speed from the IKE, nudge BM83 gain. Every factory head
+unit does this and it's conspicuously missing.
+
+**Per-device audio profiles.** Remember volume and EQ per MAC in EEPROM, so the driver's
+phone and a passenger's don't fight.
+
+**Valet mode.** Cap volume, refuse new pairings, hide the phonebook. One EEPROM byte.
+
+**A gauge screen on the BMBT.** The E38's IKE broadcasts coolant and oil temp; rendering
+them as a hidden page is pure fun and read-only, so it can't break anything.
+
+**James Bond entertainment menu.** Add a hidden submenu (e.g., long-press Settings → secret code) of cinematic features. Each item displays a themed message and triggers harmless, temporary effects using existing infrastructure:
+
+| Menu Item | Result Variants (5 each) |
+|-----------|--------------------------|
+| **Missile Launch** | "MISSILE LAUNCH INITIATED" + 2s hazard flash; + BM83 beep sequence; + 4-pattern hazard sequence; + "ARMED" icon; + 3s BT audio mute |
+| **Oil Slick** | "OIL SLICK DEPLOYED" + 3× brake flash; + oily-paw icon; + A2DP volume drop to 20%; + "ROAD HAZARD AHEAD" alert; + BT "SAFE MODE" reroute (mock) |
+| **Bond Girl Alert** | "BOND GIRL ALERT" + "Look of Love" snippet; + scrolling silhouette icon; + "golden eye" theme (5s); + "007" countdown; + hazard flash → 1s darkness |
+| **Austin Powers** | "SHAMEY BABY" + "POW!" graphic; + volume max→fade; + "ROUND HERE WE ARRANGE MARRIAGE" scroll; + "Mini-Me" mode (reverse buttons); + "Baby Got Back" excerpt |
+| **Gadget Q** | "Q-LAB: DEVICE DISPENSING" + gadget icon cycle; + "OPTICAL INVISIBILITY" → vanish; + "X-RAY VISION" speedo overlay; + "Mission: Impossible" theme; + "SELF-DESTRUCT in 5...4...3..." countdown |
+| **Batmobile** | "ENGINE ROAR" + bat emblem; + hazard flash + engine ramp sound; + RPM → "ENGAGED"; + "GOTHAM CITY" banner; + "AUTOPilot" (mock: reverse next/prev) |
+| **Deploy Armrests** | "ARMRESTS DEPLOYED" + 2× hazard flash; + window-down 5cm (display only); + power window sound; + "COMFORT MODE ACTIVATED"; + +10dB BT gain (temp) |
+| **Eject Seat** | "EJECT SEQUENCE INITIATED" + rapid hazards; + "whoosh" + "thud" sounds; + "EGG SHELL CRACK" animation; + 2s total audio mute; + "SAFE DISTANCE: 0m" → reset |
+| **Omega Level** | "OMEGA LEVEL ACTIVATED" + Omega symbol; + temporary "Klingon" language (glyphs); + "SENSORS SWEEPING" animation; + phaser sound; + "SHIELD STATUS" toggle display |
+| **Tracker Disable** | "GPS TRACKER DISABLED" + "NO SIGNAL" bars; + "GHOST MODE" + cloaking animation; + "PRIVACY" warning flash; + dial-up handshake sound; + mock "BASE STATION LOST" → reconnect |
+
+Technical approach: Uses existing `IBUS_CMD_GT_WRITE_INDEX` for display text; current timer infrastructure (`lib/timer.c`) for timed effects; audio via `BM83_CMD_MUSIC_CONTROL`/BC127 equivalents; hazard lights via `IBusCommandHazardLights()` or BM83 signaling; all effects temporary/cosmetic; no actual vehicle systems modified; follows existing `LOCALE_STRING_*` and `BMBT_MENU_IDX_*` patterns; hidden access avoids cluttering main UI.
+
+### Where I'd be careful
+
+Anything that sends **new GM jobs** — auto-window-close, mirror fold, proximity unlock.
+The GM1-vs-GM5 lesson from this repo (a 2001 740i that turned out GM1, not GM5) is that
+the variant isn't year-derivable and a GM5 job aimed at a GM1 module isn't safe. The
+existing unlock paths are gated for good reason; new call sites would need the same
+treatment, and the still-unexplained six-times-firing comfort unlock suggests that area
+isn't fully understood yet.
+
+Also note `TIMER_TASKS_MAX` is 32 — features that each want their own scheduled task will
+hit that ceiling, and exhaustion is silent apart from one log line.
+
+**If I had to pick two:** the flight recorder and the WebSerial UI. Neither is glamorous,
+but together they'd change the debugging loop from "schedule a drive, hope it reproduces
+while tethered" into something you can actually iterate on — which is what's been gating
+every interesting bug in this codebase.
