@@ -106,7 +106,11 @@ Output hex: `firmware/application/dist/application/production/application.produc
   corrupted setting without reflashing — and EEPROM survives a flash, so a bad byte persists.
 - `SET LOG <BT|IBUS|SYS|UI> ON` persists to EEPROM, so arm it before a drive and it survives
   power cycles. `GET I2S` **always** fails on HW rev 2 (`WM88XXInit()` is gated to
-  `BOARD_VERSION_ONE`, `main.c:112-114`; no WM8804 fitted) — `DeviceID: 0000` is expected.
+  `BOARD_VERSION_ONE`, `main.c:128-130`; no WM8804 fitted) — `DeviceID: 0000` is expected.
+  ⚠️ **`GET I2S` says nothing about whether S/PDIF output works.** The WM8804 is a *rev-1*
+  part; rev 2 carries a **DIT4096** S/PDIF transmitter (`U9`) that `main.c:135-137` enables at
+  boot under `BOARD_VERSION_TWO`. Do not read "no WM8804" as "no digital audio on rev 2" —
+  that misreading cost a whole session (2026-09-05).
 - **Firmware can lag the tree:** check on-device `VERSION` before trusting `file:line`
   (a bench unit was 1.4.33 vs. tree 1.4.34). Flash to match before diagnosing/fix-testing.
 - **Is a reconnect BlueBus's or the phone's?** — the core B8-class question. With
@@ -134,6 +138,22 @@ Track next/prev routing is **UI-mode dependent**, which explains several reporte
   (`cdChangerFunction != IBUS_CDC_FUNC_NOT_PLAYING` = radio has the CDC selected), **not**
   display ownership — see `docs/BUGS.md` B3 (fixed 2026-07-08; the old `videoSource == INTERNAL`
   gate killed media whenever CarPlay owned the screen).
+- **Audio leaves the board two ways, and this car uses the digital one** (v2 schematic,
+  `hardware/v2/BlueBus.sch`). Analog: BM83 → I2S → **PCM5122** (`U10`) → `SPKR_OUT_L/R` +
+  `AGND` on **`J2`**, a 6-pin Molex. Digital: BM83 → I2S → **DIT4096** (`U9`) → `SPDIF_OUT` on
+  **`J5`**, the board's only coax (**SMB**, shield on `GND_FLT`) → the DSP amp. Which one is
+  live is `CONFIG_SETTING_DSP_INPUT_SRC` (EEPROM **`0x42`**; `0x01` = S/PDIF, `0x02` = analog,
+  `0x00`/`0xFF` = neither, so BlueBus never commands the DSP and the source is silent).
+  `GET BYTE 42` reads it. BlueBus re-sends `IBusCommandDSPSetMode` on every start-playing
+  (`handler_ibus.c:532-541`, `:2103-2114`).
+- **Worsening crackle/static is never a firmware symptom.** Code produces *clean* silence;
+  noise that builds over seconds into a terminal pop is a contact or a supply. 2026-09-05: a
+  bumped SMB coax on `J5` did exactly this (relocating the unit disturbed it) while every
+  firmware-controlled thing stayed healthy — CDC registered, radio unmuted on the source, BT
+  linked, FM clean. Reseating the coax fixed it. A degrading S/PDIF feed also plausibly
+  explains the earlier `-bl7` "FM gain + distortion, cured by a restart" episode as a wedged
+  DSP amp. **Check what moved before theorising about code** — SMB is snap-fit with no
+  threaded retention and is the weak link under vibration.
 - **`ERR_RTX` on a live in-car bus is a hard fault signal**, not the ambiguous bench reading:
   it means the I-Bus UART is unmapped (B13, fixed in `1.4.35-bl5`) or the wiring is open.
   `ERR_RTX[1..3]` → `ERR_ABD` with zero RX = BlueBus is deaf, which also kills CDC
