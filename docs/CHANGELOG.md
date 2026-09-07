@@ -7,7 +7,51 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
-## 1.4.40-bl12 — flashed 2026-09-06 (current on device), NOT YET VERIFIED IN CAR
+## 1.4.40-bl13 — built 2026-09-06, NOT FLASHED, NOT VERIFIED
+Missile Launch grows a launch console, loses its blind LED restore, and gains an
+abort path. Built and host-tested only — the unit was disconnected before it could
+be flashed, so `-bl12` is still what is running.
+
+**Launch console.** The Q Branch menu rows are a far bigger canvas than the 9-char
+title, so the sequence now paints them: `TARGET LOCKED` / `RANGE 400M` / `ARMED`
+during the arm, `MISSILE AWAY` after the launch. One row per tick, never a burst —
+the TX ring is 24 slots and drops silently (`docs/BUGS.md` A2). Every string is
+<= `IBUS_DATA_GT_MKIII_MAX_IDX_LEN` (14), the row-canvas equivalent of the 9-char
+title limit that clipped `-bl11`.
+
+**Abort path (this was a real bug).** The sequence painted the title every tick
+regardless of where the user had navigated: select Missile Launch, press Back, and
+the countdown kept scribbling over whatever menu was on screen. `BMBTTimerFunSequence`
+now bails when `menu != BMBT_MENU_007` or the display is off — and routes that through
+the same `BMBTFunStandDown()` a normal ending uses, so an abort cannot leave residue
+either. `BMBTTimerMenuWrite` is also disarmed at tick 0 so it cannot repaint Q Branch
+over the console mid-flight.
+
+**LED restored from real state.** `IBUS_TEL_LED_OFF` was a documented wart — there is
+no getter, so the sequence handed the LED back dark and waited for a BT event to fix
+it. The mapping in `handler_ibus.c:1047-1060` is now extracted as
+`HandlerCommonTELLEDFromBTState()` in `handler_common.c` and called from both places,
+so the two cannot drift. The arming blink is also skipped when telephony features are
+off, keeping it symmetric with the restore.
+
+Timing: `BMBT_FUN_TICKS_END` 32 → 35 (~8.75 s), stand-down on 34. An `IMPACT` beat was
+built and then cut — `LAUNCHED` at t=6.75 s with `MISSILE AWAY` below it is the ending,
+held 1.5 s.
+
+**Verification so far:** compiles clean under XC16 and under the host simulator's
+`-Wall -Wextra`; all five `sim` tests still pass. The tick map and the abort are
+**unverified** — there is no end-to-end sim test of the sequence, and it has not run
+on hardware. **Needs the car:** the console pacing (three rows across 750 ms may read
+as a snap), that Back mid-run restores title, rows and LED, and that a second launch
+still replays.
+
+Also settled while planning further items: **this car has no PDC.** Across all nine
+`~/bluebus-capture-*.log` files, `0x60` sources zero frames — the only traffic is the
+IKE broadcasting to it with no reply — so `moduleStatus.PDC` has never been set. Any
+future effect built on parking-sensor data is dead unless a reverse-gear capture proves
+otherwise.
+
+## 1.4.40-bl12 — flashed 2026-09-06 (current on device), verified in car
 Text-only follow-up to `-bl11`: the effect strings were too long for the title field.
 
 In-car, `-bl11`'s payoff rendered as `MISSILE A` — the GT title area cuts at **9**

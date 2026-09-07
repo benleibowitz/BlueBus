@@ -15,6 +15,7 @@
 #include "../lib/bt.h"
 #include "../lib/bt/bt_bc127.h"
 #include "../lib/bt/bt_bm83.h"
+#include "../handler/handler_common.h"
 
 static BMBTContext_t Context;
 
@@ -4142,12 +4143,72 @@ void BMBTTimerMenuWrite(void *ctx)
 }
 
 /**
+ * BMBTFunConsoleRow()
+ *     Description:
+ *         Paint one row of the Q Branch launch console. One row per tick
+ *         rather than the whole console at once: the I-Bus TX ring is 24
+ *         slots and drops silently on overflow (docs/BUGS.md A2), and the
+ *         rows fill in one at a time, which reads better anyway.
+ *     Params:
+ *         BMBTContext_t *context - The context
+ *         uint8_t index - The menu row index
+ *         char *text - The text to write, <= 14 characters
+ *     Returns:
+ *         void
+ */
+static void BMBTFunConsoleRow(BMBTContext_t *context, uint8_t index, char *text)
+{
+    BMBTGTWriteIndex(context, index, text, 0);
+    BMBTGTBufferFlush(context);
+}
+
+/**
+ * BMBTFunStandDown()
+ *     Description:
+ *         End the launch sequence and put back everything it borrowed: the
+ *         cluster numeric field, the telephone LED, the title and the menu
+ *         rows. Called both by the last tick and by the abort path, so that
+ *         an interrupted sequence cleans up exactly like a finished one.
+ *
+ *         The title cannot be handed to the scroller - BMBTTimerScrollDisplay()
+ *         early-returns when the metadata mode is off, so it would never
+ *         repaint. The content choice here mirrors the RAD text handler.
+ *     Params:
+ *         BMBTContext_t *context - The context
+ *     Returns:
+ *         void
+ */
+static void BMBTFunStandDown(BMBTContext_t *context)
+{
+    context->funTicks = BMBT_FUN_OFF;
+    if (ConfigGetIKEType() == IBUS_IKE_TYPE_LOW) {
+        IBusCommandIKENumbericDisplayClear(context->ibus);
+    }
+    HandlerCommonTELLEDFromBTState(context->ibus, context->bt);
+    context->mainDisplay.index = 0;
+    context->mainDisplay.timeout = 0;
+    if (
+        ConfigGetSetting(CONFIG_SETTING_METADATA_MODE) == CONFIG_SETTING_OFF ||
+        context->bt->playbackStatus == BT_AVRCP_STATUS_PAUSED
+    ) {
+        BMBTGTWriteTitle(context, LocaleGetText(LOCALE_STRING_BLUETOOTH), 1);
+    } else {
+        BMBTMainAreaRefresh(context);
+    }
+    // Repaint whatever menu we are actually on - Q Branch on a normal ending,
+    // the menu the user moved to on an abort. Goes through the menu-write
+    // timer, which spreads the row writes out instead of bursting them.
+    BMBTTriggerWriteMenu(context, BMBT_FORCE);
+}
+
+/**
  * BMBTTimerFunSequence()
  *     Description:
  *         "Q Branch" Missile Launch effect. Purely cosmetic: a themed BMBT
- *         title, the phone LED blinking red as "ARMED", a 5-4-3-2-1
- *         countdown (low IKE -> cluster numeric field; high IKE -> title
- *         text) and a "LAUNCHED" payoff, then everything restored.
+ *         title, the phone LED blinking red as "ARMED", a launch console
+ *         filling in across the menu rows, a 5-4-3-2-1 countdown (low IKE ->
+ *         cluster numeric field; high IKE -> title text) and a LAUNCHED
+ *         payoff, then everything restored by BMBTFunStandDown().
  *         Every string written here must be <= BMBT_DISPLAY_TEXT_LEN (9)
  *         characters: BMBTGTWriteTitle() does not truncate, so anything
  *         longer is silently cut off by the display.
@@ -4179,6 +4240,17 @@ void BMBTTimerFunSequence(void *ctx)
     if (tick == BMBT_FUN_OFF) {
         return;
     }
+    // We paint over the Q Branch menu and the title, so we may only run while
+    // we still own both. If the user navigated away or the display went down,
+    // stand down rather than scribbling on whatever is there now - and stand
+    // down the same way a normal ending does, so an abort leaves no residue.
+    if (
+        context->menu != BMBT_MENU_007 ||
+        context->status.displayMode != BMBT_DISPLAY_ON
+    ) {
+        BMBTFunStandDown(context);
+        return;
+    }
     context->funTicks++;
     lowIKE = ConfigGetIKEType() == IBUS_IKE_TYPE_LOW;
 
@@ -4188,16 +4260,29 @@ void BMBTTimerFunSequence(void *ctx)
             // Hold the metadata scroller off for the duration (500 ms ticks)
             context->mainDisplay.index = 0;
             context->mainDisplay.timeout = 14;
+            // Stop BMBTTimerMenuWrite() repainting Q Branch over the console
+            context->timerMenuIntervals = BMBT_MENU_HEADER_TIMER_OFF;
             break;
         case 1: // t=0.25s - ARMED
-            IBusCommandTELLED(context->ibus, IBUS_TEL_LED_RED_BLINK);
+            if (ConfigGetTelephonyFeaturesActive() == CONFIG_SETTING_ON) {
+                IBusCommandTELLED(context->ibus, IBUS_TEL_LED_RED_BLINK);
+            }
             break;
-        case 2:
+        case 2: // t=0.50s - the console fills in a row at a time
+            BMBTFunConsoleRow(context, BMBT_FUN_ROW_TARGET, "TARGET LOCKED");
+            break;
+        case 3: // t=0.75s
+            BMBTFunConsoleRow(context, BMBT_FUN_ROW_RANGE, "RANGE 400M");
+            break;
+        case 4: // t=1.00s
+            BMBTFunConsoleRow(context, BMBT_FUN_ROW_ARMED, "ARMED");
+            break;
         case 6:
         case 10:
         case 14:
-        case 18: { // t=0.5s..4.5s - countdown 5..1 at 1 Hz
-            uint8_t n = (uint8_t) (5 - ((tick - 2) / 4));
+        case 18:
+        case 22: { // t=1.5s..5.5s - countdown 5..1 at 1 Hz
+            uint8_t n = (uint8_t) (5 - ((tick - 6) / 4));
             if (lowIKE) {
                 IBusCommandIKENumbericDisplayWrite(
                     context->ibus,
@@ -4212,34 +4297,20 @@ void BMBTTimerFunSequence(void *ctx)
             }
             break;
         }
-        case 22: // t=5.5s - clear the cluster before the payoff
+        case 26: // t=6.50s - clear the cluster before the payoff
             if (lowIKE) {
                 IBusCommandIKENumbericDisplayClear(context->ibus);
             }
             break;
-        case 23: // t=5.75s - launch
+        case 27: // t=6.75s - launch
             BMBTGTWriteTitle(context, "LAUNCHED", 1);
             context->mainDisplay.timeout = 14;
             break;
-        case 30: // t=7.5s - LED back under handler control
-            IBusCommandTELLED(context->ibus, IBUS_TEL_LED_OFF);
+        case 28: // t=7.00s - the sequence ends on the launch
+            BMBTFunConsoleRow(context, BMBT_FUN_ROW_AWAY, "MISSILE AWAY");
             break;
-        case (BMBT_FUN_TICKS_END - 1): // t=7.75s - stand down
-            // Put the title back ourselves rather than handing it to the
-            // scroller: BMBTTimerScrollDisplay() early-returns when the
-            // metadata mode is off, so a hand-back leaves our text on screen
-            // for good. Same content choice the RAD text handler makes.
-            context->mainDisplay.index = 0;
-            context->mainDisplay.timeout = 0;
-            if (
-                ConfigGetSetting(CONFIG_SETTING_METADATA_MODE) == CONFIG_SETTING_OFF ||
-                context->bt->playbackStatus == BT_AVRCP_STATUS_PAUSED
-            ) {
-                BMBTGTWriteTitle(context, LocaleGetText(LOCALE_STRING_BLUETOOTH), 1);
-            } else {
-                BMBTMainAreaRefresh(context);
-            }
-            context->funTicks = BMBT_FUN_OFF;
+        case (BMBT_FUN_TICKS_END - 1): // t=8.50s - stand down
+            BMBTFunStandDown(context);
             break;
         default:
             // idle tick between actions

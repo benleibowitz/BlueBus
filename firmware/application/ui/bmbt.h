@@ -132,7 +132,14 @@
  * frame per tick keeps well under the 24-slot TX ring (docs/BUGS.md A2). */
 #define BMBT_FUN_OFF 0xFF          /* funTicks idle sentinel */
 #define BMBT_FUN_TICK_MS 250
-#define BMBT_FUN_TICKS_END 32      /* 32 * 250 ms = ~8 s, restore on tick 31 */
+#define BMBT_FUN_TICKS_END 35      /* 35 * 250 ms = ~8.75 s, stand down on 34 */
+/* Console rows painted during the launch. Row 0 is the menu item itself and
+ * row 7 is Back; BMBTMenu007() clears 1-6, so those rows are ours to use.
+ * Every string written to one must be <= IBUS_DATA_GT_MKIII_MAX_IDX_LEN (14). */
+#define BMBT_FUN_ROW_TARGET 1
+#define BMBT_FUN_ROW_RANGE 2
+#define BMBT_FUN_ROW_ARMED 3
+#define BMBT_FUN_ROW_AWAY 4
 
 #define BMBT_MENU_STRING_MAX_SIZE 16
 #define BMBT_METADATA_MODE_OFF 0x00

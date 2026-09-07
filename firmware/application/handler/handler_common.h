@@ -192,6 +192,7 @@ typedef struct HandlerContext_t {
     uint32_t radLastMessage;
 } HandlerContext_t;
 
+void HandlerCommonTELLEDFromBTState(IBus_t *, BT_t *);
 uint8_t HandlerGetTelMode(HandlerContext_t *);
 uint8_t HandlerGetIBusTELStatus(HandlerContext_t *);
 uint8_t HandlerSetIBusTELStatus(HandlerContext_t *, uint8_t);

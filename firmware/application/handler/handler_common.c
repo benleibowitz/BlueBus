@@ -133,3 +133,30 @@ void HandlerSetVolume(HandlerContext_t *context, uint8_t direction)
         context->volumeMode = HANDLER_VOLUME_MODE_LOWERED;
     }
 }
+
+/**
+ * HandlerCommonTELLEDFromBTState()
+ *     Description:
+ *         Drive the telephone LED from the current Bluetooth link state.
+ *         There is no way to read the LED back, so anything that borrows it
+ *         has to recompute the correct value to hand it back. The authority
+ *         for this mapping is the ignition-on block in HandlerIBusIKEIgnition
+ *         Status() - the BC127 boot-failure case stays there because it needs
+ *         handler-only state.
+ *     Params:
+ *         IBus_t *ibus - The I-Bus object
+ *         BT_t *bt - The Bluetooth object
+ *     Returns:
+ *         void
+ */
+void HandlerCommonTELLEDFromBTState(IBus_t *ibus, BT_t *bt)
+{
+    if (ConfigGetTelephonyFeaturesActive() != CONFIG_SETTING_ON) {
+        return;
+    }
+    if (bt->status == BT_STATUS_DISCONNECTED) {
+        IBusCommandTELLED(ibus, IBUS_TEL_LED_RED_ON);
+    } else {
+        IBusCommandTELLED(ibus, IBUS_TEL_LED_GREEN_ON);
+    }
+}
