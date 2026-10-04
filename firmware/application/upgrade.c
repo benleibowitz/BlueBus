@@ -158,6 +158,11 @@ uint8_t UpgradeProcess(BT_t *bt, IBus_t *ibus)
         }
         LogRaw("Ran Upgrade 1.4.42 (fork: FUN_MODE 0x66 -> 0x6F)\r\n");
     }
+    // Changes in version 1.4.42
+    if (UpgradeVersionCompare(curMajor, curMinor, curPatch, 1, 4, 42) == 1) {
+        ConfigSetSetting(CONFIG_SETTING_HEADLESS, CONFIG_SETTING_OFF);
+        LogRaw("Ran Upgrade 1.4.42\r\n");
+    }
     ConfigSetFirmwareVersion(
         FIRMWARE_VERSION_MAJOR,
         FIRMWARE_VERSION_MINOR,
