@@ -1,0 +1,37 @@
+# Calling setup + open mic issue — handoff (2026-11-15)
+
+## Settled: the right calling settings for this car
+
+The car has the **BlueBus telephone adapter** fitted and the **SES module removed**
+(https://www.bluebus.dev/telephone-adapters). Settings → Calling must be:
+
+- **Handsfree: On.** This also gates the BMBT phone LED: every red/green LED write
+  checks `ConfigGetTelephonyFeaturesActive()` (HFP `0x36` or self-play `0x63`,
+  `lib/config.c:461`). Handsfree Off = dark LED.
+- **Mode: TCU.** During a call this cuts S/PDIF (`SPDIF_RST = 0`) and plays the call
+  through the board amp into the adapter (`handler/handler_bt.c:272+`, timer at `:975`).
+  Music still goes over S/PDIF to the DSP.
+  - Default / Analog → silent calls (audio routed to S/PDIF or DSP radio input, not the
+    adapter). Analog also flips the DSP to radio input mid-call (`handler_bt.c:322-328`).
+  - Menu order: Default → TCU → No Mute → Analog → Default.
+
+Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED.
+
+## Open: outgoing microphone absent or very faint
+
+Try in order:
+
+1. **Mic Gain** (Settings → Calling → Mic Gain, EEPROM `0x38`). `0` = BM83 default; each
+   step adds gain up to +46 (`BTBM83MicGainTable`, `lib/bt/bt_bm83.c:18`). Applied as N
+   `MIC_GAIN_UP` MMI actions at call start (`handler_bt.c:259-268`), so set it before the
+   call. Test with a real person listening.
+2. **Hardware.** Per the adapter page, the mic path runs through the SES connector, so the
+   adapter must be fully seated. Which mic is fitted matters:
+   - `84318380338` — best all-round (facelift E38/E39).
+   - `84316938762` — common, picks up road noise.
+   - `84318380319` — green backing plate, pre-2003.5; "does not work well for most users".
+     If this is the fitted one, swapping it is the likely fix.
+3. **Clarify "phone plugged in".** If the phone is on USB/CarPlay, calls may route through
+   CarPlay (its own mic), not BlueBus HFP. If it means Bluetooth only, ignore.
+4. **If still silent at max gain:** connect the unit, `GET BYTE 38`, and capture a test call
+   with `SET LOG SYS ON` / `SET LOG BT ON` to confirm the gain-up commands go out.
