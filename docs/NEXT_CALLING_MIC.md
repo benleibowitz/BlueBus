@@ -19,6 +19,17 @@ Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED
 
 ## Open: outgoing microphone absent or very faint
 
+**Solo test methods** (no second person needed):
+- **Siri / voice assistant over the car.** Starting Siri while connected routes it over HFP,
+  so it hears through the car mic. Dictate a note or a text to yourself: if the words come out
+  right, the mic works. Quickest feedback, but Siri tolerates a faint mic better than a
+  person on a call does.
+- **Leave yourself a voicemail.** Call your own number (or voicemail), say the current Mic Gain
+  value out loud, hang up, step the gain, repeat. Play the messages back on the phone
+  afterwards to compare levels. This tests the real call path, including the
+  gain applied at call start.
+- **Engine running / driving** for at least one sample: road noise is the real-world test.
+
 Try in order:
 
 1. **Mic Gain** (Settings → Calling → Mic Gain, EEPROM `0x38`). `0` = BM83 default; each
