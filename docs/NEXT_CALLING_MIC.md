@@ -40,7 +40,12 @@ Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED
   phone's Bluetooth device instead. The video explicitly names BlueBus as such a
   device. So the 3.5mm plug now in J4 is probably the factory cabin mic, through Carphonics'
   adapter lead, and in the intended setup calls should go through BlueBus even with CarPlay plugged in.
-- **Open question: is the cabin mic connected twice?** Check in the trunk whether the white 3-pin mic
+- **E38-specific Carphonics video (2026-11-16):** the white 3-pin mic connector sits **next to
+  the amp at the back of the trunk**; the install *unplugs it from the factory side* and plugs
+  it into the Carphonics lead. If the installer followed that, the cabin mic reaches J4 only,
+  and the TCU-harness mic wire to J3-3 is an open stub, which is harmless. So a double connection is
+  **unlikely**; the question below only matters if solo tests still fail.
+- **Open question (now low priority): is the cabin mic connected twice?** Check in the trunk whether the white 3-pin mic
   connector goes to the Carphonics lead (3.5mm → J4) **or** is still in the TCU harness
   that the BlueBus TEL adapter connects to J3 pin 3. If the same mic reaches both J3-3
   (12V/10k supply) and J4 (BM83 MICBIAS), the two supplies and loads fight. Wire it to one
