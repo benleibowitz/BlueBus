@@ -60,7 +60,11 @@ Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED
   in the glovebox**: Siri should then answer through the car speakers, and the
   BMBT may show "Voice Assistant" (`bt_bm83.c:1109`).
 
-- **Confirmed:** the phone *was* plugged into CarPlay during the silent-Siri test, so CarPlay
+- **Note: the Carphonics unit is _wireless_ CarPlay** (Bluetooth handshake, then Wi-Fi), so
+  "plugged in" below means **connected to CarPlay**. To take CarPlay out of a test, turn the
+  iPhone's **Wi-Fi off in Settings** (not Control Center) or disable the car under Settings →
+  General → CarPlay; Bluetooth to BlueBus stays up.
+- **Confirmed:** the phone *was* connected to CarPlay during the silent-Siri test, so CarPlay
   owns Siri when plugged in, and its audio output isn't reaching the speakers. If plugged-in calls also
   lose the mic, the fix is routing, not BlueBus: pick BlueBus in the iPhone call-screen audio
   picker, or set the Carphonics module's phone-link audio off / to Bluetooth (ask Carphonics).
