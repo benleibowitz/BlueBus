@@ -45,6 +45,12 @@ Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED
   that the BlueBus TEL adapter connects to J3 pin 3. If the same mic reaches both J3-3
   (12V/10k supply) and J4 (BM83 MICBIAS), the two supplies and loads fight. Wire it to one
   path only, preferably J4.
+  **No-disassembly check:** voicemail test with the 3.5mm plug **in** vs **out** of J4
+  (same Mic Gain each time). Out = silent → mic is on J4 only, so no double connection. Out =
+  works → mic reaches J3-3 through the adapter; if it's also louder out than in, it was doubled
+  (or the J4 lead was a dead load), so leave it out. With a multimeter: DC volts on
+  the *unplugged* 3.5mm plug, tip to sleeve, ignition on. A few volts means the J3-side
+  12V/10k supply is reaching that lead, i.e. the mic is on both paths.
 
 **First test:** call over Bluetooth only (phone **not** plugged in) and compare against
 plugged-in. If the mic works unplugged, the problem is CarPlay routing, not BlueBus.
