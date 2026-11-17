@@ -17,6 +17,24 @@ The car has the **BlueBus telephone adapter** fitted and the **SES module remove
 
 Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED.
 
+## Car history that matters for the mic (2026-11-16)
+
+- **Carphonics CarPlay** was fitted first, in the TV-tuner module slot in the trunk. It came
+  with a Carphonics **"modified OEM microphone"**: the E38 3-pin OEM mic, re-cabled. That mic
+  is almost certainly the **3.5mm male jack now plugged into the BlueBus** (J4).
+  Carphonics' own Bluetooth was junk, so BlueBus was added for calls/BT audio.
+- **v2 board mic wiring** (`hardware/v2/BlueBus.sch`): J4 tip (3.5mm) → `BT_MIC_L` → BM83
+  `MICP1`, biased from BM83 `MICBIAS` via R26/R27 (1k+1k). J3 pin 3 (`TEL_MIC_L_OUT`, TEL
+  harness/adapter, 10k pull-up to 12V = OEM-mic supply) joins the same node through C40
+  (47µF). **Both mic paths are wired together, with no jack switch**; two mics on it load each other.
+- **Two call paths exist.** With the phone **plugged into CarPlay**, iOS sends calls through
+  CarPlay (its mic input, now empty because the mic moved to BlueBus), not BlueBus HFP. That
+  alone would explain "no mic when the phone is plugged in". Phone on Bluetooth only → call
+  goes through BlueBus → mic on J4.
+
+**First test:** call over Bluetooth only (phone **not** plugged in) and compare against
+plugged-in. If the mic works unplugged, the problem is CarPlay routing, not BlueBus.
+
 ## Open: outgoing microphone absent or very faint
 
 **Solo test methods** (no second person needed):
