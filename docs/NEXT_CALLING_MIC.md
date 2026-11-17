@@ -32,6 +32,20 @@ Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED
   alone would explain "no mic when the phone is plugged in". Phone on Bluetooth only → call
   goes through BlueBus → mic on J4.
 
+- **What the Carphonics install video says** (E38 / DSP case): the kit's mic lead is a
+  **3.5mm (green) plug** meant for the mic input of their CD-changer emulator or Bluetooth
+  dongle. On cars with the old telephone prep, the other end **plugs into the white 3-pin mic
+  connector in the trunk**, so the factory cabin mic is used. In the "Bluetooth dongle"
+  setups, Carphonics **disables the CarPlay module's phone audio**, so calls go over the
+  phone's Bluetooth device instead. The video explicitly names BlueBus as such a
+  device. So the 3.5mm plug now in J4 is probably the factory cabin mic, through Carphonics'
+  adapter lead, and in the intended setup calls should go through BlueBus even with CarPlay plugged in.
+- **Open question: is the cabin mic connected twice?** Check in the trunk whether the white 3-pin mic
+  connector goes to the Carphonics lead (3.5mm → J4) **or** is still in the TCU harness
+  that the BlueBus TEL adapter connects to J3 pin 3. If the same mic reaches both J3-3
+  (12V/10k supply) and J4 (BM83 MICBIAS), the two supplies and loads fight. Wire it to one
+  path only, preferably J4.
+
 **First test:** call over Bluetooth only (phone **not** plugged in) and compare against
 plugged-in. If the mic works unplugged, the problem is CarPlay routing, not BlueBus.
 
