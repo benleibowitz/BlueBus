@@ -52,6 +52,14 @@ Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED
   the *unplugged* 3.5mm plug, tip to sleeve, ignition on. A few volts means the J3-side
   12V/10k supply is reaching that lead, i.e. the mic is on both paths.
 
+- **Siri test, 2026-11-16:** Siri understood commands but gave **no spoken response** in the
+  car. Siri over HFP opens SCO, and BlueBus treats SCO as a call
+  (`HandlerGetIBusTELStatus()`, `handler_common.c:49`), i.e. the same TCU path where call audio
+  *is* audible. So a silent Siri means it was **not** going through BlueBus (CarPlay or the
+  phone itself), and the test proved nothing about the J4/J3 mic. Redo with the phone **unplugged,
+  in the glovebox**: Siri should then answer through the car speakers, and the
+  BMBT may show "Voice Assistant" (`bt_bm83.c:1109`).
+
 **First test:** call over Bluetooth only (phone **not** plugged in) and compare against
 plugged-in. If the mic works unplugged, the problem is CarPlay routing, not BlueBus.
 
