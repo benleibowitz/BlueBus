@@ -93,6 +93,12 @@ Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED
   plug-in bias and under-powering is unlikely. Remaining suspects: gain too low, or a connection
   fault (3.5mm plug not fully seated in J4, lead/white-connector fault). Max-gain test pending.
 
+- **Max-gain result (2026-11-18): the mic works.** At +43 and at +20 dB, Siri (started from the wheel
+  button) heard a *loud* voice at the cabin mic and answered through the car. At gain 0 it heard
+  nothing. So the wiring is good and it's a **level problem**; the cause is not wiring or CarPlay. Remaining: pick the gain with the
+  voicemail test at a *normal* voice, engine running (too much gain → road noise/echo).
+  (Talking into the phone itself also worked; iOS may mix in its own mic, so ignore that data point.)
+
 **First test:** call over Bluetooth only (phone **not** plugged in) and compare against
 plugged-in. If the mic works unplugged, the problem is CarPlay routing, not BlueBus.
 
