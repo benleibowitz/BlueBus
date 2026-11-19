@@ -106,6 +106,12 @@ Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED
   no mic (the lead is in J4) and its audio isn't routed, so it dies silently. **This is iOS/CarPlay behaviour, not
   firmware.** Open: does a *call* with CarPlay on also get pulled to CarPlay? Then ask Carphonics.
 
+- **CarPlay-screen Siri (mic icon), 2026-11-19:** hears the user and acts (sets a nav address)
+  but **no spoken reply over the radio**. So CarPlay's audio channel (Siri voice, probably nav
+  prompts too) **isn't wired into the car**; only media reaches the speakers, via BlueBus A2DP.
+  Unknown which mic CarPlay uses (unit-internal or the phone's); test with the phone in the glovebox.
+  The fix belongs to the Carphonics side (route CarPlay audio to Bluetooth, or wire its audio out).
+
 **First test:** call over Bluetooth only (phone **not** plugged in) and compare against
 plugged-in. If the mic works unplugged, the problem is CarPlay routing, not BlueBus.
 
