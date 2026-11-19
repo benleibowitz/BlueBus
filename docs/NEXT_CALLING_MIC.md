@@ -74,6 +74,12 @@ Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED
   lose the mic, the fix is routing, not BlueBus: pick BlueBus in the iPhone call-screen audio
   picker, or set the Carphonics module's phone-link audio off / to Bluetooth (ask Carphonics).
 
+- **Part A result (2026-11-18, Wi-Fi off / CarPlay off):** "Hey Siri" heard only via the phone's
+  own mic, with no reply over the radio, so iOS kept a *phone-started* Siri on the phone. That's inconclusive about
+  the car mic. Start Siri **from the car** instead: **hold the steering-wheel voice/talk button**
+  (`IBUS_MFL_BTN_EVENT_VOICE_HOLD` → `BTCommandToggleVoiceRecognition`, `handler_ibus.c:1523`)
+  or hold the BMBT TEL button (`ui/bmbt.c:3248`). That makes the BM83 open VR → SCO → car mic.
+
 **First test:** call over Bluetooth only (phone **not** plugged in) and compare against
 plugged-in. If the mic works unplugged, the problem is CarPlay routing, not BlueBus.
 
