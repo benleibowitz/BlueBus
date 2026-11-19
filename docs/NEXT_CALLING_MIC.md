@@ -99,6 +99,13 @@ Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED
   voicemail test at a *normal* voice, engine running (too much gain → road noise/echo).
   (Talking into the phone itself also worked; iOS may mix in its own mic, so ignore that data point.)
 
+- **Wheel-button Siri, 2026-11-19:** CarPlay **off** → Siri hears the cabin mic, answers over the
+  speakers and carries out requests, so **BlueBus is working end to end**. CarPlay **on** → chime
+  (SCO opens), then within a second music resumes and Siri is gone. iOS gives Siri to the
+  active CarPlay session, so the HFP voice link closes and BlueBus leaves call mode. CarPlay's Siri then has
+  no mic (the lead is in J4) and its audio isn't routed, so it dies silently. **This is iOS/CarPlay behaviour, not
+  firmware.** Open: does a *call* with CarPlay on also get pulled to CarPlay? Then ask Carphonics.
+
 **First test:** call over Bluetooth only (phone **not** plugged in) and compare against
 plugged-in. If the mic works unplugged, the problem is CarPlay routing, not BlueBus.
 
