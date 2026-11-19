@@ -89,6 +89,10 @@ Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED
   (BlueBus gives that on J3-3: 12V/10k), not the BM83's ~2V plug-in bias on J4. That's why
   Carphonics sells a *modified* OEM mic (£25). Ask whether the modified mic was actually fitted.
 
+- **Confirmed 2026-11-18:** the Carphonics *modified* OEM mic **is** fitted, so it's suited to J4's
+  plug-in bias and under-powering is unlikely. Remaining suspects: gain too low, or a connection
+  fault (3.5mm plug not fully seated in J4, lead/white-connector fault). Max-gain test pending.
+
 **First test:** call over Bluetooth only (phone **not** plugged in) and compare against
 plugged-in. If the mic works unplugged, the problem is CarPlay routing, not BlueBus.
 
