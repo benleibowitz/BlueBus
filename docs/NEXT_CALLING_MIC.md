@@ -80,6 +80,15 @@ Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED
   (`IBUS_MFL_BTN_EVENT_VOICE_HOLD` → `BTCommandToggleVoiceRecognition`, `handler_ibus.c:1523`)
   or hold the BMBT TEL button (`ui/bmbt.c:3248`). That makes the BM83 open VR → SCO → car mic.
 
+- **Wheel-button Siri result (2026-11-18):** chime through the car speakers + phone icon on the
+  BMBT, then **no Siri response**. So SCO opens and the **downlink/TCU path works**; the
+  **uplink (mic) delivers nothing Siri can hear**. Mic Gain *does* apply here: SCO open → call
+  status → `handler_bt.c:259-268` steps the gain up.
+  Next: Mic Gain to max, retry, speaking loudly at the headliner mic. Still nothing → mic not
+  reaching J4 or **under-powered**. An *unmodified* OEM E38 mic expects a TCU-style supply
+  (BlueBus gives that on J3-3: 12V/10k), not the BM83's ~2V plug-in bias on J4. That's why
+  Carphonics sells a *modified* OEM mic (£25). Ask whether the modified mic was actually fitted.
+
 **First test:** call over Bluetooth only (phone **not** plugged in) and compare against
 plugged-in. If the mic works unplugged, the problem is CarPlay routing, not BlueBus.
 
