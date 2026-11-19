@@ -111,6 +111,10 @@ Confirmed in car 2026-11-15: TCU + Handsfree On gives call audio **and** the LED
   prompts too) **isn't wired into the car**; only media reaches the speakers, via BlueBus A2DP.
   Unknown which mic CarPlay uses (unit-internal or the phone's); test with the phone in the glovebox.
   The fix belongs to the Carphonics side (route CarPlay audio to Bluetooth, or wire its audio out).
+  **Correction (same day): nav prompts DO play with CarPlay on.** So one-way audio (media + nav
+  prompts) reaches the car, presumably via A2DP to BlueBus; only **two-way voice** (Siri) is lost,
+  because CarPlay keeps Siri on its own voice channel instead of HFP. Calls are two-way too, so the
+  CarPlay-on call test is the deciding one.
 
 **First test:** call over Bluetooth only (phone **not** plugged in) and compare against
 plugged-in. If the mic works unplugged, the problem is CarPlay routing, not BlueBus.
