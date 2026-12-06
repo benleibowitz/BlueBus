@@ -7,6 +7,59 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
+## 1.4.43-bl16 — built 2026-12-06, NOT YET FLASHED (branch `sync/1.4.43`)
+Upstream sync: cherry-picks Ted's commits from `79f1f6c..upstream/master` (2026-08-27 →
+2026-11-08, `cf63e71`) commit-by-commit with `-x`, so each can be reverted alone.
+`FIRMWARE_VERSION_PATCH` 40 → 43. Clean XC16 `-Werror -Wall` build; `make -C sim test`
+passes all five (after `make -C sim clean` — see the note at the end).
+
+**EEPROM move — read before flashing:** upstream's Headless Mode takes **`0x66`**, the
+byte `CONFIG_SETTING_FUN_MODE` used. FUN_MODE moves to **`0x6F`** (top of the 0x6x block,
+clear of upstream's next allocations). `upgrade.c` copies an ON value from `0x66` to `0x6F`
+for units coming from < 1.4.42, *before* upstream's 1.4.42 step writes `0x66 = OFF`. Every
+`GET BYTE 66` / `SET BYTE 66 01` in the entries below now means **`6F`**.
+
+- **FORK** Move FUN_MODE `0x66` → `0x6F` + migration (first commit on the branch).
+- **UPSTREAM** `5ca5c94` Flash tools: build date is only written with `--writebuild`; the tool
+  exits instead of hanging when the date write fails.
+- **UPSTREAM** `a828b6f` EEPROM address width probed at boot (writes flag `0xBB` to `0x3FFF`
+  once) instead of inferred from board revision. Rev 2 stays 16-bit.
+- **UPSTREAM** `be9cf58` Source GT-impersonated frames as the VM on VM-only cars. Inert here
+  (car has a GT/NAV).
+- **UPSTREAM** `8fb6239` BM83 device name configurable from the CLI; stored at `0xC0`–`0xD7`.
+- **UPSTREAM** `3174a55` 1.4.41 + whitespace.
+- **UPSTREAM** `7bf0071` Bootloader 2.5 (EEPROM probe port). **Source only** — the bootloader
+  is not reflashed by the normal app flash; nothing changes on the unit.
+- **UPSTREAM** `9c8fbf1` RU locale. `ff8b419` BC127 name persistence (BM83 unit: inert).
+- **UPSTREAM** `d04741f` Call-mode fixes — the call's TEL mode and the volume offset raised
+  at call start are stored in the context and undone exactly at hang-up. **Directly relevant
+  (TCU mode):** verify in-call volume returns to the pre-call level.
+- **UPSTREAM** `f2387a1` Headless (no-BMBT) MFL control, `SET HEADLESS ON/OFF`, default OFF.
+  Conflict with FUN_MODE resolved as above.
+- **UPSTREAM** `71f6c03` **IBus TX ring 24 → 32** (partial mitigation for BUGS.md A2 — frames
+  are still dropped when all 32 fill); GT scroller stops with ignition off; in-call volume
+  no longer gated on UI mode; MID metadata on unpause.
+- **UPSTREAM** `f4e946e` C43 + new-UI GT guard (inert unless C43 radio). `ConfigSetValue`
+  now updates the value cache.
+- **UPSTREAM** `20386e3` CLI: no more ANSI line clear; prompt deferred until logs go quiet.
+  **`GET BYTE` now reads up to `0xB0`** (the `GET ERR` breadcrumb bytes); `SET BYTE` writes
+  raw. Echo is unchanged, so the no-echo liveness test still holds.
+- **UPSTREAM** `7dca7db` LM lighting: **LME38 tail-lamp bits swapped L/R**, Follow-Me-Home now
+  lights tails too; LCM inner tails. Only matters with welcome/follow-me-home enabled.
+- **UPSTREAM** `cf63e71` SDRS scaffolding (handlers only, not yet called).
+
+Skipped: `30f3754` (CD53 device selection — conflicts in `menu_singleline.c`, CD53 UI only).
+Not in this sync: `b308816` (v1 enclosure CAD, no firmware).
+
+**Bench checks after flashing:** `VERSION` = `1.4.43-bl16`; console shows `Ran Upgrade
+1.4.42 (fork: …)`; `GET BYTE 6F` = the old `0x66` value; `GET BYTE 66` = `0x00`.
+**Needs the car:** a call in TCU mode (volume restore), and the usual CDC/next-prev sanity.
+
+**Sim note:** the `sim/` Makefile has no header dependency tracking. After the `ibus.h`
+TX-ring change, an incremental build produced a false `test_boot` failure (`sawTX`) from
+stale objects with a mismatched `IBus_t` layout. Always `make -C sim clean` after a header
+changes.
+
 ## 1.4.40-bl15 — flashed 2026-09-07 (current on device), NOT YET VERIFIED IN CAR
 `BMBT_FUN_UNLOCK_TAPS` 7 → 2. The seven-tap handshake was confirmed working in the
 car on `-bl14`; two taps is simply nicer to perform. Nothing else changed.
