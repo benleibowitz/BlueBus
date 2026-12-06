@@ -87,7 +87,9 @@
 #define CONFIG_SETTING_SELF_PLAY_ADDRESS 0x63
 #define CONFIG_SETTING_LAST_CONNECTED_DEVICE_ADDRESS 0x64
 #define CONFIG_SETTING_LM_IO_POLL_DISABLED_ADDRESS 0x65
-#define CONFIG_SETTING_FUN_MODE_ADDRESS 0x66
+/* Fork-only setting: kept at the top of the 0x6x block, away from upstream's
+ * sequential allocations (upstream took 0x66 for HEADLESS in 1.4.43) */
+#define CONFIG_SETTING_FUN_MODE_ADDRESS 0x6F
 
 /* Values 0xA0 - 0xB0: Informational & Counters */
 #define CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_MSB_ADDRESS 0xA0
@@ -231,7 +233,8 @@
 #define CONFIG_SETTING_LAST_CONNECTED_DEVICE CONFIG_SETTING_LAST_CONNECTED_DEVICE_ADDRESS
 #define CONFIG_SETTING_LM_IO_POLL_DISABLED CONFIG_SETTING_LM_IO_POLL_DISABLED_ADDRESS
 /* Hidden "Q Branch" fun menu gate; only 0x01 enables it, so 0x00 and a virgin
- * 0xFF both read as off and no upgrade.c migration is needed. */
+ * 0xFF both read as off. Moved 0x66 -> 0x6F in the 1.4.43 sync; upgrade.c
+ * carries an ON value across before upstream's 1.4.42 step clears 0x66. */
 #define CONFIG_SETTING_FUN_MODE CONFIG_SETTING_FUN_MODE_ADDRESS
 /* Values 0xA0 - 0xB0: Informational & Counters */
 #define CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_MSB CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_MSB_ADDRESS
