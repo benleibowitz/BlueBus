@@ -130,6 +130,16 @@ void ConfigGetBTDeviceName(char *name)
         CONFIG_STRING_BT_DEVICE_NAME_LEN
     );
     name[CONFIG_STRING_BT_DEVICE_NAME_LEN] = '\0';
+    // Fork: a never-written region reads back as erased EEPROM (0xFF), and
+    // nothing ever initialises it. Treat 0xFF as end-of-string so a blank
+    // region reports "unset" instead of renaming the BM83 to 0xFF bytes
+    uint8_t i;
+    for (i = 0; i < CONFIG_STRING_BT_DEVICE_NAME_LEN; i++) {
+        if ((uint8_t) name[i] == 0xFF) {
+            name[i] = '\0';
+            break;
+        }
+    }
 }
 
 /**

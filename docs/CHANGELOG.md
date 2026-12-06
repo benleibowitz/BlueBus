@@ -51,9 +51,19 @@ for units coming from < 1.4.42, *before* upstream's 1.4.42 step writes `0x66 = O
 Skipped: `30f3754` (CD53 device selection — conflicts in `menu_singleline.c`, CD53 UI only).
 Not in this sync: `b308816` (v1 enclosure CAD, no firmware).
 
-**Bench checks after flashing:** `VERSION` = `1.4.43-bl16`; console shows `Ran Upgrade
-1.4.42 (fork: …)`; `GET BYTE 6F` = the old `0x66` value; `GET BYTE 66` = `0x00`.
+**Bench checks:** *before* flashing, on `-bl15`, run `GET BYTE 6F` (probably `0xFF`, never
+written) and `GET BYTE 66`. After flashing: `VERSION` = `1.4.43-bl16`; `GET BYTE 6F` now equals
+the old `0x66` value as `0x00`/`0x01` — the `0xFF → 0x00` change is what proves the migration
+ran; `GET BYTE 66` = `0x00`. (The `Ran Upgrade` log line prints at first boot while the flasher
+owns the port, so you won't see it.) `RESET IBUS` after flashing so the TX-overflow counter
+starts from zero against the larger ring. BM83 should still advertise as `BlueBus`.
 **Needs the car:** a call in TCU mode (volume restore), and the usual CDC/next-prev sanity.
+
+**FIX (fork)** `ConfigGetBTDeviceName()` treats `0xFF` as end-of-string. `8fb6239` renames the
+BM83 at every power-on when the first name byte is non-zero, and nothing initialises
+`0xC0`–`0xD7`; on a unit whose region is erased (`0xFF`) that would have sent a 23×`0xFF`
+rename every boot. The region can't be read over the CLI (`GET BYTE` stops at `0xB0`), so the
+guard is defensive.
 
 **Sim note:** the `sim/` Makefile has no header dependency tracking. After the `ibus.h`
 TX-ring change, an incremental build produced a false `test_boot` failure (`sawTX`) from

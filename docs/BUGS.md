@@ -117,6 +117,11 @@ increments an EEPROM counter (`0xA7`, saturating) shown as `IBus TX Overflows` i
 cleared by `RESET IBUS` — so mid-drive frame loss is visible after the fact, laptop-free.
 The drop behavior itself is unchanged (real fix still needs the host-test harness).
 
+**Partial mitigation 2026-12-06 (`1.4.43-bl16`, upstream `71f6c03`):** `IBUS_TX_BUFFER_SIZE`
+24 → 32. Frames are still dropped silently once all 32 fill. The `IBus TX Overflows` counter
+survives a flash, so readings from before and after `-bl16` are not comparable — `RESET IBUS`
+after flashing to get a clean baseline.
+
 ---
 
 ### A3. [CONFIRMED-IN-CODE · S2] TX retransmit gives up silently after 3 tries

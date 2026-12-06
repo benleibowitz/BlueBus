@@ -52,6 +52,9 @@ Output hex: `firmware/application/dist/application/production/application.produc
   unattended. (An earlier session saw the unit stranded in the bootloader — treat that as the
   fallback, not the rule; if it happens, re-run `--start`.) Either way **Build Date /
   `--getbuild` stays stale** — verify a flash took via the `VERSION` *string*, never the date.
+  From the 1.4.43 sync on (upstream `5ca5c94`) the tool skips the build-date write unless
+  `--writebuild` is given, so `--firmware … --start` goes straight to `App Started`. The
+  untracked `utility/console_firmware_tool_longretry.py` is still a copy of the *old* tool.
 - **`BOOTLOADER` latches — this is the easy path, no power-cycle needed.** The CLI command
   writes EEPROM `0x07 = 0x01` and resets (`ui/cli.c:575-582`); the bootloader reads that flag
   and **waits indefinitely**, so there is no 6-second window to hit. Sequence that works
@@ -107,7 +110,9 @@ Output hex: `firmware/application/dist/application/production/application.produc
   `RESET BT` / `RESET IBUS` (zero the `GET ERR` breadcrumbs — **capture `GET ERR` first**).
 - **`GET BYTE <hex-addr>` reads any EEPROM setting byte, `SET BYTE <addr> <val>` writes one**
   (`ui/cli.c:628`, `:814`) — both **absent from the `HELP` text**, so they're easy to miss.
-  Address range is `CONFIG_SETTING_START_ADDRESS..END_ADDRESS`; the map is in `lib/config.h`
+  Address range is `CONFIG_SETTING_START_ADDRESS..END_ADDRESS` (`0x0F..0x70`); from 1.4.43
+  (upstream `20386e3`) `GET BYTE` reaches `0xB0`, so the `GET ERR` breadcrumbs at `0xA0`+ are
+  readable raw. `0xC0`+ (BM83 name) is still out of reach. The map is in `lib/config.h`
   (e.g. `0x64` = `LAST_CONNECTED_DEVICE`). This is the only way to inspect or repair a
   corrupted setting without reflashing — and EEPROM survives a flash, so a bad byte persists.
 - `SET LOG <BT|IBUS|SYS|UI> ON` persists to EEPROM, so arm it before a drive and it survives
@@ -137,7 +142,10 @@ Output hex: `firmware/application/dist/application/production/application.produc
   fake `<xc.h>`, stubbing only timer/uart/eeprom/i2c, and runs five tests. It catches far more
   than XC16 does (`-Wall -Wextra`), and `SimBootBMBT`/`SimTick`/`SimBusInject` plus a screen
   decoder can drive the UI headless. ⚠️ `sim/` is **untracked** — it may be absent, and it
-  lives only in whichever worktree you copied it to.
+  lives only in whichever worktree you copied it to. ⚠️ Its Makefile has **no header
+  dependency tracking**: after any `.h` change run `make -C sim clean` first, or stale objects
+  with a mismatched struct layout fail tests spuriously (2026-12-06: `ibus.h` TX ring 24→32
+  gave a false `test_boot` `sawTX` failure).
 - **The old captures are evidence — mine them instead of asking for a new drive.** Frames log
   as `IBus: RX[n]: <src> <len> <dst> <cmd> … <chk>` with a `[ms]` timestamp, so a short script
   over `~/bluebus-capture-*.log` yields a module inventory (which addresses ever *source* a
@@ -196,8 +204,8 @@ Track next/prev routing is **UI-mode dependent**, which explains several reporte
   (`lib/uart.c:71-82`), so it is only correct against registers a `UARTDestroy` already
   zeroed — running it on a live module toggles the enable bits back *off*. Same family as
   `docs/BUGS.md` A6 (`rxError ^=`). Check for `^=` before reusing any init path.
-- The I-Bus TX/RX path silently drops frames under load (24-slot TX ring + 3-retry abandon
-  + UART OERR) — `docs/BUGS.md` Tier A; this is the leading suspect for intermittent CDC dropouts.
+- The I-Bus TX/RX path silently drops frames under load (32-slot TX ring, 24 before 1.4.43; 3-retry abandon;
+  UART OERR) — `docs/BUGS.md` Tier A; this is the leading suspect for intermittent CDC dropouts.
 - Comfort-unlock has **two ignition paths** (`handler/handler_ibus.c`): **POS_0** fires on
   ignition→OFF; **POS_1** fires on KL15→KLR (key to pos 1). Both are now `doorsLocked==1`-guarded
   (B6 fixed in `1.4.35-bl4`) — on E38 the job is a central-lock **TOGGLE**, so the guard is what
