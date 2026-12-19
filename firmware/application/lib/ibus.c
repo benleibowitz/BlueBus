@@ -835,6 +835,12 @@ static void IBusHandleRADMessage(IBus_t *ibus, uint8_t *pkt)
             }
             EventTriggerCallback(IBUS_EVENT_CD_STATUS_REQUEST, pkt);
         }
+    } else if (pkt[IBUS_PKT_DST] == IBUS_DEVICE_SDRS) {
+        if (pkt[IBUS_PKT_CMD] == IBUS_CMD_MOD_STATUS_REQ) {
+            EventTriggerCallback(IBUS_EVENT_MODULE_STATUS_REQUEST, pkt);
+        } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_SDRS_UI_STATE) {
+            EventTriggerCallback(IBUS_EVENT_SDRS_UI_STATE, pkt);
+        }
     } else if (
         pkt[IBUS_PKT_DST] == IBUS_DEVICE_DIA &&
         pkt[IBUS_PKT_LEN] > 8 &&
@@ -2359,7 +2365,13 @@ void IBusCommandGTBMBTControl(IBus_t *ibus, uint8_t status)
         IBUS_CMD_GT_MONITOR_CONTROL,
         status,
     };
-    IBusSendCommand(ibus, IBUS_DEVICE_GT, IBUS_DEVICE_BMBT, msg, 2);
+    // Do not source messages as the GT if the VM is present as it will
+    // give way to the Nav GT and turn the screen black
+    uint8_t srcDevice = IBUS_DEVICE_GT;
+    if (ibus->moduleStatus.VM == 1 && ibus->moduleStatus.NAV == 0) {
+        srcDevice = IBUS_DEVICE_VM;
+    }
+    IBusSendCommand(ibus, srcDevice, IBUS_DEVICE_BMBT, msg, 2);
 }
 
 void IBusCommandGTUpdate(IBus_t *ibus, uint8_t updateType)
@@ -2685,7 +2697,13 @@ void IBusCommandIKEGetVehicleConfig(IBus_t *ibus)
 void IBusCommandIKEOBCControl(IBus_t *ibus, uint8_t property, uint8_t control)
 {
     uint8_t controlMessage[] = {IBUS_CMD_OBC_CONTROL, property, control};
-    IBusSendCommand(ibus, IBUS_DEVICE_GT, IBUS_DEVICE_IKE, controlMessage, 3);
+    // Do not source messages as the GT if the VM is present as it will
+    // give way to the Nav GT and turn the screen black
+    uint8_t srcDevice = IBUS_DEVICE_GT;
+    if (ibus->moduleStatus.VM == 1 && ibus->moduleStatus.NAV == 0) {
+        srcDevice = IBUS_DEVICE_VM;
+    }
+    IBusSendCommand(ibus, srcDevice, IBUS_DEVICE_IKE, controlMessage, 3);
 }
 
 /**
@@ -2723,9 +2741,15 @@ void IBusCommandIKESetTime(IBus_t *ibus, uint8_t hour, uint8_t minute)
         hour,
         minute
     };
+    // Do not source messages as the GT if the VM is present as it will
+    // give way to the Nav GT and turn the screen black
+    uint8_t srcDevice = IBUS_DEVICE_GT;
+    if (ibus->moduleStatus.VM == 1 && ibus->moduleStatus.NAV == 0) {
+        srcDevice = IBUS_DEVICE_VM;
+    }
     IBusSendCommand(
         ibus,
-        IBUS_DEVICE_GT,
+        srcDevice,
         IBUS_DEVICE_IKE,
         msg,
         sizeof(msg)
@@ -2754,9 +2778,15 @@ void IBusCommandIKESetDate(IBus_t *ibus, uint8_t year, uint8_t mon, uint8_t day)
         mon,
         year
     };
+    // Do not source messages as the GT if the VM is present as it will
+    // give way to the Nav GT and turn the screen black
+    uint8_t srcDevice = IBUS_DEVICE_GT;
+    if (ibus->moduleStatus.VM == 1 && ibus->moduleStatus.NAV == 0) {
+        srcDevice = IBUS_DEVICE_VM;
+    }
     IBusSendCommand(
         ibus,
-        IBUS_DEVICE_GT,
+        srcDevice,
         IBUS_DEVICE_IKE,
         msg,
         sizeof(msg)
@@ -2958,7 +2988,7 @@ void IBusCommandLMActivateBulbs(
         uint8_t tailLeft = IBUS_LM_BULB_OFF;
         uint8_t tailRight = IBUS_LM_BULB_OFF;
         if (
-            parkingLights == IBUS_LM_PARK_LIGHTS_FRONT || 
+            parkingLights == IBUS_LM_PARK_LIGHTS_FRONT ||
             parkingLights == IBUS_LM_PARK_LIGHTS_FRONT_AND_REAR
         ) {
             parkingLightLeft = IBUS_LME38_SIDE_MARKER_LEFT;
@@ -2969,20 +2999,21 @@ void IBusCommandLMActivateBulbs(
             tailRight = IBUS_LME38_TAIL_LAMP_R;
         }
         uint8_t highBeam = IBUS_LM_BULB_OFF;
-        if (homeLights == IBUS_LM_HOME_WELCOME) {
+        if (
+            homeLights == IBUS_LM_HOME_WELCOME ||
+            homeLights == IBUS_LM_HOME_FOLLOW
+        ) {
             highBeam = IBUS_LME38_HIGH_BEAM_L | IBUS_LME38_HIGH_BEAM_R;
             tailLeft = IBUS_LME38_TAIL_LAMP_L;
             tailRight = IBUS_LME38_TAIL_LAMP_R;
-        } else if (homeLights == IBUS_LM_HOME_FOLLOW) {
-            highBeam = IBUS_LME38_HIGH_BEAM_L | IBUS_LME38_HIGH_BEAM_R;
         }
         // No LWR load sensor/HVAC pot voltage for LME38
         uint8_t msg[] = {
             IBUS_CMD_DIA_JOB_REQUEST,
             blinker,
             0x00,
-            parkingLightLeft | tailLeft,
-            parkingLightRight | tailRight,
+            parkingLightLeft | tailRight,
+            parkingLightRight | tailLeft,
             highBeam,
             0x00,
             0x00,
@@ -3016,8 +3047,10 @@ void IBusCommandLMActivateBulbs(
         }
         uint8_t tailLeft = IBUS_LM_BULB_OFF;
         uint8_t tailRight = IBUS_LM_BULB_OFF;
+        uint8_t tailInnerLeft = IBUS_LM_BULB_OFF;
+        uint8_t tailInnerRight = IBUS_LM_BULB_OFF;
         if (
-            parkingLights == IBUS_LM_PARK_LIGHTS_FRONT || 
+            parkingLights == IBUS_LM_PARK_LIGHTS_FRONT ||
             parkingLights == IBUS_LM_PARK_LIGHTS_FRONT_AND_REAR
         ) {
             parkingLightLeft = IBUS_LCM_SIDE_MARKER_LEFT;
@@ -3025,15 +3058,20 @@ void IBusCommandLMActivateBulbs(
         }
         if (parkingLights == IBUS_LM_PARK_LIGHTS_FRONT_AND_REAR) {
             tailLeft = IBUS_LCM_TAIL_LAMP_L;
+            tailInnerLeft = IBUS_LCM_TAIL_LAMP_INNER_L;
             tailRight = IBUS_LCM_TAIL_LAMP_R;
+            tailInnerRight = IBUS_LCM_TAIL_LAMP_INNER_R;
         }
         uint8_t highBeam = IBUS_LM_BULB_OFF;
-        if (homeLights == IBUS_LM_HOME_WELCOME) {
+        if (
+            homeLights == IBUS_LM_HOME_WELCOME ||
+            homeLights == IBUS_LM_HOME_FOLLOW
+        ) {
             highBeam = IBUS_LCM_HIGH_BEAM_L | IBUS_LCM_HIGH_BEAM_R;
             tailLeft = IBUS_LCM_TAIL_LAMP_L;
+            tailInnerLeft = IBUS_LCM_TAIL_LAMP_INNER_L;
             tailRight = IBUS_LCM_TAIL_LAMP_R;
-        } else if (homeLights == IBUS_LM_HOME_FOLLOW) {
-            highBeam = IBUS_LCM_HIGH_BEAM_L | IBUS_LCM_HIGH_BEAM_R;
+            tailInnerRight = IBUS_LCM_TAIL_LAMP_INNER_R;
         }
         // This is an issue! I'm not sure what differentiates S1 and S2.
         // It's meaningful enough a distinction that it is displayed in INPA.
@@ -3044,9 +3082,9 @@ void IBusCommandLMActivateBulbs(
             0x00,
             0x00,
             0x00,
-            parkingLightLeft | highBeam,
+            parkingLightLeft | highBeam | tailInnerLeft,
             parkingLightRight | tailLeft,
-            tailRight,
+            tailRight | tailInnerRight,
             0x00,
             ibus->lmDimmerVoltage,
             ibus->lmLoadRearVoltage,
@@ -3077,8 +3115,10 @@ void IBusCommandLMActivateBulbs(
         }
         uint8_t tailLeft = IBUS_LM_BULB_OFF;
         uint8_t tailRight = IBUS_LM_BULB_OFF;
+        uint8_t tailInnerLeft = IBUS_LM_BULB_OFF;
+        uint8_t tailInnerRight = IBUS_LM_BULB_OFF;
         if (
-            parkingLights == IBUS_LM_PARK_LIGHTS_FRONT || 
+            parkingLights == IBUS_LM_PARK_LIGHTS_FRONT ||
             parkingLights == IBUS_LM_PARK_LIGHTS_FRONT_AND_REAR
         ) {
             parkingLightLeft = IBUS_LCM_SIDE_MARKER_LEFT;
@@ -3086,15 +3126,20 @@ void IBusCommandLMActivateBulbs(
         }
         if (parkingLights == IBUS_LM_PARK_LIGHTS_FRONT_AND_REAR) {
             tailLeft = IBUS_LCM_II_TAIL_LAMP_L;
+            tailInnerLeft = IBUS_LCM_II_TAIL_LAMP_INNER_L;
             tailRight = IBUS_LCM_II_TAIL_LAMP_R;
+            tailInnerRight = IBUS_LCM_II_TAIL_LAMP_INNER_R;
         }
         uint8_t highBeam = IBUS_LM_BULB_OFF;
-        if (homeLights == IBUS_LM_HOME_WELCOME) {
+        if (
+            homeLights == IBUS_LM_HOME_WELCOME ||
+            homeLights == IBUS_LM_HOME_FOLLOW
+        ) {
             highBeam = IBUS_LCM_II_HIGH_BEAM_L | IBUS_LCM_II_HIGH_BEAM_R;
             tailLeft = IBUS_LCM_II_TAIL_LAMP_L;
+            tailInnerLeft = IBUS_LCM_II_TAIL_LAMP_INNER_L;
             tailRight = IBUS_LCM_II_TAIL_LAMP_R;
-        } else if (homeLights == IBUS_LM_HOME_FOLLOW) {
-            highBeam = IBUS_LCM_II_HIGH_BEAM_L | IBUS_LCM_II_HIGH_BEAM_R;
+            tailInnerRight = IBUS_LCM_II_TAIL_LAMP_INNER_R;
         }
         uint8_t msg[] = {
             IBUS_CMD_DIA_JOB_REQUEST,
@@ -3103,9 +3148,9 @@ void IBusCommandLMActivateBulbs(
             blinker,
             0x00,
             0x00,
-            parkingLightLeft | highBeam,
+            parkingLightLeft | highBeam | tailInnerLeft,
             parkingLightRight | tailLeft,
-            tailRight,
+            tailRight | tailInnerRight,
             0x00,
             ibus->lmDimmerVoltage,
             ibus->lmLoadRearVoltage,
@@ -3120,7 +3165,7 @@ void IBusCommandLMActivateBulbs(
         );
     } else if (
         ibus->lmVariant == IBUS_LM_LSZ ||
-        ibus->lmVariant == IBUS_LM_LSZ_2 || 
+        ibus->lmVariant == IBUS_LM_LSZ_2 ||
         ibus->lmVariant == IBUS_LM_LM2_83
     ) {
         switch (blinkerSide) {
@@ -3138,7 +3183,7 @@ void IBusCommandLMActivateBulbs(
         uint8_t tailLeft = IBUS_LM_BULB_OFF;
         uint8_t tailRight = IBUS_LM_BULB_OFF;
         if (
-            parkingLights == IBUS_LM_PARK_LIGHTS_FRONT || 
+            parkingLights == IBUS_LM_PARK_LIGHTS_FRONT ||
             parkingLights == IBUS_LM_PARK_LIGHTS_FRONT_AND_REAR
         ) {
             parkingLightLeft = IBUS_LSZ_SIDE_MARKER_LEFT;
@@ -3149,12 +3194,13 @@ void IBusCommandLMActivateBulbs(
             tailRight = IBUS_LSZ_TAIL_LAMP_R;
         }
         uint8_t highBeam = IBUS_LM_BULB_OFF;
-        if (homeLights == IBUS_LM_HOME_WELCOME) {
+        if (
+            homeLights == IBUS_LM_HOME_WELCOME ||
+            homeLights == IBUS_LM_HOME_FOLLOW
+        ) {
             highBeam = IBUS_LSZ_HIGH_BEAM_L | IBUS_LSZ_HIGH_BEAM_R;
             tailLeft = IBUS_LSZ_TAIL_LAMP_L;
             tailRight = IBUS_LSZ_TAIL_LAMP_R;
-        } else if (homeLights == IBUS_LM_HOME_FOLLOW) {
-            highBeam = IBUS_LSZ_HIGH_BEAM_L | IBUS_LSZ_HIGH_BEAM_R;
         }
         uint8_t msg[] = {
             IBUS_CMD_DIA_JOB_REQUEST,
@@ -3523,13 +3569,17 @@ void IBusCommandRADClearMenu(IBus_t *ibus)
 void IBusCommandRADDisableMenu(IBus_t *ibus)
 {
     uint8_t msg[] = {0x45, 0x02};
-    // VMs handle Audio + OBC differently. Failing to handle this will crash the VM
-    if (ibus->moduleStatus.NAV == 0) {
+    // Do not source messages as the GT if the VM is present as it will
+    // give way to the Nav GT and turn the screen black
+    uint8_t srcDevice = IBUS_DEVICE_GT;
+    if (ibus->moduleStatus.VM == 1 && ibus->moduleStatus.NAV == 0) {
+        srcDevice = IBUS_DEVICE_VM;
+        // VMs handle Audio + OBC differently
         msg[1] = 0x03;
     }
     IBusSendCommand(
         ibus,
-        IBUS_DEVICE_GT,
+        srcDevice,
         IBUS_DEVICE_RAD,
         msg,
         sizeof(msg)
@@ -3548,13 +3598,17 @@ void IBusCommandRADDisableMenu(IBus_t *ibus)
 void IBusCommandRADEnableMenu(IBus_t *ibus)
 {
     uint8_t msg[] = {0x45, 0x00};
-    // VMs handle Audio + OBC differently. Failing to handle this will crash the VM
-    if (ibus->moduleStatus.NAV == 0) {
+    // Do not source messages as the GT if the VM is present as it will
+    // give way to the Nav GT and turn the screen black
+    uint8_t srcDevice = IBUS_DEVICE_GT;
+    if (ibus->moduleStatus.VM == 1 && ibus->moduleStatus.NAV == 0) {
+        srcDevice = IBUS_DEVICE_VM;
+        // VMs handle Audio + OBC differently
         msg[1] = 0x01;
     }
     IBusSendCommand(
         ibus,
-        IBUS_DEVICE_GT,
+        srcDevice,
         IBUS_DEVICE_RAD,
         msg,
         sizeof(msg)
@@ -3573,13 +3627,91 @@ void IBusCommandRADEnableMenu(IBus_t *ibus)
 void IBusCommandRADExitMenu(IBus_t *ibus)
 {
     uint8_t msg[] = {0x45, 0x91};
+    // Do not source messages as the GT if the VM is present as it will
+    // give way to the Nav GT and turn the screen black
+    uint8_t srcDevice = IBUS_DEVICE_GT;
+    if (ibus->moduleStatus.VM == 1 && ibus->moduleStatus.NAV == 0) {
+        srcDevice = IBUS_DEVICE_VM;
+    }
     IBusSendCommand(
         ibus,
-        IBUS_DEVICE_GT,
+        srcDevice,
         IBUS_DEVICE_RAD,
         msg,
         sizeof(msg)
     );
+}
+
+/**
+ * IBusCommandSDRSAnnounce()
+ *     Description:
+ *        Announce the satellite tuner so the radio offers the SAT source
+ *        Raw: 73 04 FF 02 00 8A
+ *     Params:
+ *         IBus_t *ibus - The pointer to the IBus_t object
+ *     Returns:
+ *         void
+ */
+void IBusCommandSDRSAnnounce(IBus_t *ibus)
+{
+    const uint8_t msg[] = {IBUS_CMD_MOD_STATUS_RESP, 0x00};
+    IBusSendCommand(ibus, IBUS_DEVICE_SDRS, IBUS_DEVICE_LOC, msg, sizeof(msg));
+}
+
+/**
+ * IBusCommandSDRSPollResponse()
+ *     Description:
+ *        Respond to the Radio's "Ping" with our "Pong"
+ *        Raw: 73 04 68 02 00 1D
+ *     Params:
+ *         IBus_t *ibus - The pointer to the IBus_t object
+ *     Returns:
+ *         void
+ */
+void IBusCommandSDRSPollResponse(IBus_t *ibus)
+{
+    const uint8_t msg[] = {IBUS_CMD_MOD_STATUS_RESP, 0x00};
+    // Send it ahead of anything else in the queue, as with the CDC pong
+    IBusSendCommandInternal(
+        ibus,
+        IBUS_DEVICE_SDRS,
+        IBUS_DEVICE_RAD,
+        msg,
+        sizeof(msg),
+        IBUS_MSG_PRIORITY_HIGH
+    );
+}
+
+/**
+ * IBusCommandSDRSScreenModeUpdate()
+ *     Description:
+ *        Tell the GT that the tuner has relinquished the display
+ *        Raw: 73 04 3B 46 01 0B
+ *     Params:
+ *         IBus_t *ibus - The pointer to the IBus_t object
+ *     Returns:
+ *         void
+ */
+void IBusCommandSDRSScreenModeUpdate(IBus_t *ibus)
+{
+    const uint8_t msg[] = {IBUS_CMD_RAD_SCREEN_MODE_UPDATE, 0x01};
+    IBusSendCommand(ibus, IBUS_DEVICE_SDRS, IBUS_DEVICE_GT, msg, sizeof(msg));
+}
+
+/**
+ * IBusCommandSDRSUIStateRequest()
+ *     Description:
+ *        Ask the radio whether the tuner is in the foreground
+ *        Raw: 73 03 68 D7 CF
+ *     Params:
+ *         IBus_t *ibus - The pointer to the IBus_t object
+ *     Returns:
+ *         void
+ */
+void IBusCommandSDRSUIStateRequest(IBus_t *ibus)
+{
+    const uint8_t msg[] = {IBUS_CMD_SDRS_UI_STATE_REQ};
+    IBusSendCommand(ibus, IBUS_DEVICE_SDRS, IBUS_DEVICE_RAD, msg, sizeof(msg));
 }
 
 /**

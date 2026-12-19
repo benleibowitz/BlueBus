@@ -27,7 +27,7 @@
  * version-string buffer; keep all callers using it so the snprintf size and the
  * caller buffers never drift apart (see docs/BUGS.md — that drift caused a real overflow).
  */
-#define FIRMWARE_FORK_TAG "-bl15"
+#define FIRMWARE_FORK_TAG "-bl16"
 #define CONFIG_FIRMWARE_VERSION_STRING_SIZE 16
 /* EEPROM 0x08 - 0x0E: Reserved for Trap counters */
 #define CONFIG_TRAP_OSC 0x08
@@ -87,7 +87,10 @@
 #define CONFIG_SETTING_SELF_PLAY_ADDRESS 0x63
 #define CONFIG_SETTING_LAST_CONNECTED_DEVICE_ADDRESS 0x64
 #define CONFIG_SETTING_LM_IO_POLL_DISABLED_ADDRESS 0x65
-#define CONFIG_SETTING_FUN_MODE_ADDRESS 0x66
+#define CONFIG_SETTING_HEADLESS_ADDRESS 0x66
+/* Fork-only setting: kept at the top of the 0x6x block, away from upstream's
+ * sequential allocations (upstream took 0x66 for HEADLESS in 1.4.43) */
+#define CONFIG_SETTING_FUN_MODE_ADDRESS 0x6F
 
 /* Values 0xA0 - 0xB0: Informational & Counters */
 #define CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_MSB_ADDRESS 0xA0
@@ -103,6 +106,10 @@
 #define CONFIG_INFO_IBUS_TX_ABANDON_COUNTER_ADDRESS 0xA8
 /* BT AVRCP recovery breadcrumb (BUGS.md B7/H1) */
 #define CONFIG_INFO_BT_AVRCP_RECOVERY_COUNTER_ADDRESS 0xA9
+
+/* EEPROM 0xC0 - 0xFF: Device Name & Reserved */
+#define CONFIG_STRING_BT_DEVICE_NAME_ADDRESS 0xC0 // through 0xD7
+#define CONFIG_STRING_BT_DEVICE_NAME_LEN 23
 
 /* EEPROM 0x100 - 0x237: Bluetooth Paired Devices Storage */
 #define CONFIG_BT_DEVICE_EEPROM_BASE 0x100
@@ -230,8 +237,10 @@
 #define CONFIG_SETTING_SELF_PLAY CONFIG_SETTING_SELF_PLAY_ADDRESS
 #define CONFIG_SETTING_LAST_CONNECTED_DEVICE CONFIG_SETTING_LAST_CONNECTED_DEVICE_ADDRESS
 #define CONFIG_SETTING_LM_IO_POLL_DISABLED CONFIG_SETTING_LM_IO_POLL_DISABLED_ADDRESS
+#define CONFIG_SETTING_HEADLESS CONFIG_SETTING_HEADLESS_ADDRESS
 /* Hidden "Q Branch" fun menu gate; only 0x01 enables it, so 0x00 and a virgin
- * 0xFF both read as off and no upgrade.c migration is needed. */
+ * 0xFF both read as off. Moved 0x66 -> 0x6F in the 1.4.43 sync; upgrade.c
+ * carries an ON value across before upstream's 1.4.42 step clears 0x66. */
 #define CONFIG_SETTING_FUN_MODE CONFIG_SETTING_FUN_MODE_ADDRESS
 /* Values 0xA0 - 0xB0: Informational & Counters */
 #define CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_MSB CONFIG_INFO_BC127_BOOT_FAIL_COUNTER_MSB_ADDRESS
@@ -254,8 +263,10 @@
 #define CONFIG_VALUE_CACHE_SIZE (CONFIG_VALUE_END_ADDRESS - CONFIG_VALUE_START_ADDRESS + 1)
 
 uint16_t ConfigGetBC127BootFailures();
+void ConfigGetBTDeviceName(char *);
 uint8_t ConfigGetBuildWeek();
 uint8_t ConfigGetBuildYear();
+uint8_t ConfigGetByte(uint8_t);
 void ConfigGetBytes(uint8_t, uint8_t *, uint8_t);
 uint8_t ConfigGetComfortLock();
 uint8_t ConfigGetComfortUnlock();
@@ -288,6 +299,7 @@ void ConfigGetVehicleIdentity(uint8_t *);
 void ConfigGetString(uint8_t, char *, uint8_t);
 void ConfigSetBC127BootFailures(uint16_t);
 void ConfigSetBootloaderMode(uint8_t);
+void ConfigSetBTDeviceName(char *);
 void ConfigSetByte(uint8_t, uint8_t);
 void ConfigSetBytes(uint8_t, const uint8_t *, uint8_t);
 void ConfigSetComfortLock(uint8_t);

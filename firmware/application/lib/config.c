@@ -6,6 +6,7 @@
  */
 #include "config.h"
 #include "eeprom.h"
+#include "utils.h"
 #include <stdio.h>
 
 uint8_t CONFIG_SETTING_CACHE[CONFIG_SETTING_CACHE_SIZE] = {0};
@@ -55,7 +56,7 @@ static int8_t CONFIG_TIMEZONE_OFFSETS[CONFIG_TIMEZONE_COUNT] = {
  *     Returns:
  *         uint8_t
  */
-static inline uint8_t ConfigGetByte(uint8_t address)
+uint8_t ConfigGetByte(uint8_t address)
 {
     uint8_t value = 0;
     if (address < CONFIG_SETTING_CACHE_SIZE) {
@@ -107,6 +108,38 @@ uint16_t ConfigGetBC127BootFailures()
         return 0;
     }
     return (msb << 8) + lsb;
+}
+
+/**
+ * ConfigGetBTDeviceName()
+ *     Description:
+ *         Get the configured Bluetooth device name. An unset name is returned
+ *         as an empty string
+ *     Params:
+ *         char *name - A buffer of at least
+ *             CONFIG_STRING_BT_DEVICE_NAME_LEN + 1 bytes, since the string in
+ *             the EEPROM is not guaranteed to be terminated
+ *     Returns:
+ *         void
+ */
+void ConfigGetBTDeviceName(char *name)
+{
+    ConfigGetString(
+        CONFIG_STRING_BT_DEVICE_NAME_ADDRESS,
+        name,
+        CONFIG_STRING_BT_DEVICE_NAME_LEN
+    );
+    name[CONFIG_STRING_BT_DEVICE_NAME_LEN] = '\0';
+    // Fork: a never-written region reads back as erased EEPROM (0xFF), and
+    // nothing ever initialises it. Treat 0xFF as end-of-string so a blank
+    // region reports "unset" instead of renaming the BM83 to 0xFF bytes
+    uint8_t i;
+    for (i = 0; i < CONFIG_STRING_BT_DEVICE_NAME_LEN; i++) {
+        if ((uint8_t) name[i] == 0xFF) {
+            name[i] = '\0';
+            break;
+        }
+    }
 }
 
 /**
@@ -674,6 +707,27 @@ void ConfigSetBootloaderMode(uint8_t bootloaderMode)
 }
 
 /**
+ * ConfigSetBTDeviceName()
+ *     Description:
+ *         Set the BTM name
+ *     Params:
+ *         char *name - The name to store, up to
+ *             CONFIG_STRING_BT_DEVICE_NAME_LEN characters
+ *     Returns:
+ *         void
+ */
+void ConfigSetBTDeviceName(char *name)
+{
+    char deviceName[CONFIG_STRING_BT_DEVICE_NAME_LEN + 1] = {0};
+    UtilsStrncpy(deviceName, name, CONFIG_STRING_BT_DEVICE_NAME_LEN + 1);
+    ConfigSetString(
+        CONFIG_STRING_BT_DEVICE_NAME_ADDRESS,
+        deviceName,
+        CONFIG_STRING_BT_DEVICE_NAME_LEN
+    );
+}
+
+/**
  * ConfigSetBytes()
  *     Description:
  *         Set a byte into the EEPROM and update cache
@@ -1109,6 +1163,7 @@ void ConfigSetValue(uint8_t address, uint8_t value)
     if (address >= CONFIG_VALUE_START_ADDRESS &&
         address <= CONFIG_VALUE_END_ADDRESS
     ) {
+        CONFIG_VALUE_CACHE[address - CONFIG_VALUE_START_ADDRESS] = value;
         ConfigSetByte(address, value);
     }
 }

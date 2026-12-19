@@ -47,6 +47,8 @@ void CLIInit(UART_t *uart, BT_t *bt, IBus_t *ibus)
     );
     cli.lastChar = 0;
     cli.lastRxTimestamp = 0;
+    cli.lastLogTimestamp = 0;
+    cli.promptVisible = 0;
     EventRegisterCallback(
         BT_EVENT_BTM_ADDRESS,
         &CLIEventBTBTMAddress,
@@ -83,10 +85,20 @@ void CLIInit(UART_t *uart, BT_t *bt, IBus_t *ibus)
 void CLIEventWriteBefore(void *ctx, unsigned char *data)
 {
     CLI_t *context = (CLI_t *)ctx;
-    if (context->terminalReady != 2) {
+    if (context->terminalReady != 2 || context->promptVisible == 0) {
         return;
     }
-    UARTSendString(context->uart, "\r\x1B[2K");
+    UARTSendChar(context->uart, '\r');
+    uint16_t inputLength = CharQueueGetSize(&context->uart->rxQueue);
+    if (inputLength > 0) {
+        // Blank the line so a log line shorter than the input leaves nothing behind
+        uint16_t i;
+        for (i = 0; i < inputLength + CLI_PROMPT_LENGTH; i++) {
+            UARTSendChar(context->uart, ' ');
+        }
+        UARTSendChar(context->uart, '\r');
+    }
+    context->promptVisible = 0;
 }
 
 /**
@@ -94,7 +106,8 @@ void CLIEventWriteBefore(void *ctx, unsigned char *data)
  *     Description:
  *         On log write completion, we need to rewrite our current input
  *         buffer to the console. This is so we do not overwrite the users
- *         current input
+ *         current input. Without input, the prompt is deferred until the
+ *         log output goes quiet so it is not repeated between log lines
  *     Params:
  *         void *ctx - The content that we registered for this event
  *         uint8_t *data - The event data
@@ -107,7 +120,11 @@ void CLIEventWriteComplete(void *ctx, uint8_t *data)
     if (context->terminalReady != 2) {
         return;
     }
-    UARTSendString(context->uart, "# ");
+    context->lastLogTimestamp = TimerGetMillis();
+    if (CharQueueGetSize(&context->uart->rxQueue) == 0) {
+        return;
+    }
+    UARTSendString(context->uart, CLI_PROMPT);
     uint16_t cursor = context->uart->rxQueue.readCursor;
     uint16_t end = context->uart->rxQueue.writeCursor;
     while (cursor != end) {
@@ -118,6 +135,7 @@ void CLIEventWriteComplete(void *ctx, uint8_t *data)
             cursor = 0;
         }
     }
+    context->promptVisible = 1;
 }
 
 /**
@@ -142,6 +160,55 @@ void CLIWrite(const char *format, ...)
         va_end(args);
         UARTSendString(uart, buffer);
     }
+}
+
+/**
+ * CLIGetArgString()
+ *     Description:
+ *         Combine multiple arguments into a single string
+ *     Params:
+ *         char **msgBuf - The message buffer
+ *         uint8_t startIdx - The argument to start at
+ *         uint8_t argCount - The number of arguments in the buffer
+ *         char *string - The buffer to write the string into
+ *         uint8_t maxLen - The maximum length of the string
+ *     Returns:
+ *         uint8_t - 0 if the arguments did not fit in the given buffer
+ */
+static uint8_t CLIGetArgString(
+    char **msgBuf,
+    uint8_t startIdx,
+    uint8_t argCount,
+    char *string,
+    uint8_t maxLen
+) {
+    uint8_t strIdx = 0;
+    uint8_t idx = 0;
+    for (idx = startIdx; idx < argCount; idx++) {
+        if (msgBuf[idx] == 0) {
+            break;
+        }
+        // Re-add the space that was dropped when tokenized
+        if (strIdx > 0) {
+            if (strIdx >= maxLen) {
+                return 0;
+            }
+            string[strIdx++] = ' ';
+        }
+        uint8_t i = 0;
+        for (i = 0; msgBuf[idx][i] != '\0'; i++) {
+            char c = msgBuf[idx][i];
+            if (c < 0x20 || c > 0x7E) {
+                continue;
+            }
+            if (strIdx >= maxLen) {
+                return 0;
+            }
+            string[strIdx++] = c;
+        }
+    }
+    string[strIdx] = '\0';
+    return 1;
 }
 
 /**
@@ -211,20 +278,11 @@ void CLICommandBTBC127(char **msgBuf, uint8_t *cmdSuccess, uint8_t delimCount)
             UtilsStricmp(msgBuf[2], "CVC") == 0 ||
             UtilsStricmp(msgBuf[2], "APTX") == 0)
         ) {
-            char license[25];
-            memset(license, 0, 25);
-            snprintf(
-                license,
-                25,
-                "%s %s %s %s %s",
-                msgBuf[3],
-                msgBuf[4],
-                msgBuf[5],
-                msgBuf[6],
-                msgBuf[7]
-            );
-            BC127CommandLicense(cli.bt, msgBuf[2], license);
-            *cmdSuccess = 1;
+            char license[25] = {0};
+            if (CLIGetArgString(msgBuf, 3, delimCount, license, 24) != 0) {
+                BC127CommandLicense(cli.bt, msgBuf[2], license);
+                *cmdSuccess = 1;
+            }
         }
     } else if (UtilsStricmp(msgBuf[1], "MGAIN") == 0) {
         if (delimCount == 2) {
@@ -287,34 +345,10 @@ void CLICommandBTBC127(char **msgBuf, uint8_t *cmdSuccess, uint8_t delimCount)
     } else if (UtilsStricmp(msgBuf[1], "UNPAIR") == 0) {
         BC127CommandUnpair(cli.bt);
     } else if (UtilsStricmp(msgBuf[1], "NAME") == 0) {
-        char nameBuf[33];
-        memset(nameBuf, 0, 33);
-        uint8_t wordLength = delimCount - 2;
-        uint8_t wordCounter = 2;
-        while (wordLength != 0) {
-            uint8_t wordStrLen = strlen(msgBuf[wordCounter]);
-            uint8_t nameStrLen = strlen(nameBuf);
-            if (nameStrLen + wordStrLen <= 32) {
-                uint8_t i = 0;
-                for (i = 0; i < wordStrLen; i++) {
-                    nameBuf[nameStrLen + i] = msgBuf[wordCounter][i];
-                }
-            } else {
-                wordLength = 0;
-                *cmdSuccess = 0;
-            }
-            wordLength--;
-            wordCounter++;
-            if (*cmdSuccess != 0 && wordLength != 0) {
-                nameStrLen = strlen(nameBuf);
-                // Ensure we do not overflow the buffer
-                if (nameStrLen <= 32) {
-                    // Add the space we will have taken away
-                    nameBuf[nameStrLen] = ' ';
-                }
-            }
-        }
-        if (*cmdSuccess != 0) {
+        char nameBuf[33] = {0};
+        if (CLIGetArgString(msgBuf, 2, delimCount, nameBuf, 32) == 0) {
+            *cmdSuccess = 0;
+        } else {
             BC127CommandSetModuleName(cli.bt, nameBuf);
         }
     } else if (UtilsStricmp(msgBuf[1], "VERSION") == 0) {
@@ -379,6 +413,35 @@ void CLICommandBTBM83(char **msgBuf, uint8_t *cmdSuccess, uint8_t delimCount)
         BM83CommandPairingEnable(cli.bt);
     } else if (UtilsStricmp(msgBuf[1], "MACID") == 0) {
         BM83CommandReadLocalBDAddress(cli.bt);
+    } else if (UtilsStricmp(msgBuf[1], "NAME") == 0) {
+        char deviceName[CONFIG_STRING_BT_DEVICE_NAME_LEN + 1] = {0};
+        if (CLIGetArgString(
+                msgBuf,
+                2,
+                delimCount,
+                deviceName,
+                CONFIG_STRING_BT_DEVICE_NAME_LEN
+            ) == 0
+        ) {
+            CLIWrite(
+                "BT Name must be %d characters or less\r\n",
+                CONFIG_STRING_BT_DEVICE_NAME_LEN
+            );
+            *cmdSuccess = 0;
+        } else if (strlen(deviceName) == 0) {
+            ConfigGetBTDeviceName(deviceName);
+            if (strlen(deviceName) == 0) {
+                CLIWrite("BT Name: BlueBus\r\n");
+            } else {
+                CLIWrite("BT Name: %s\r\n", deviceName);
+            }
+            BM83CommandReadLocalDeviceName(cli.bt);
+        } else {
+            ConfigSetBTDeviceName(deviceName);
+            BM83CommandSetLocalDeviceName(cli.bt, deviceName);
+            BM83CommandChangeDeviceName(cli.bt, deviceName);
+            CLIWrite("BT Name set to: %s\r\n", deviceName);
+        }
     } else if (UtilsStricmp(msgBuf[1], "MGAIN") == 0) {
         uint8_t currentMicGain = ConfigGetSetting(CONFIG_SETTING_MIC_GAIN);
         if (delimCount == 2) {
@@ -502,6 +565,10 @@ void CLIProcess()
 {
     while (cli.lastChar != cli.uart->rxQueue.writeCursor) {
         uint8_t nextChar = CharQueueGet(&cli.uart->rxQueue, cli.lastChar);
+        if (cli.terminalReady == 2 && cli.promptVisible == 0) {
+            CLIWrite(CLI_PROMPT);
+            cli.promptVisible = 1;
+        }
         if (nextChar != CLI_MSG_DELETE_CHAR) {
             UARTSendChar(cli.uart, nextChar);
         }
@@ -542,6 +609,7 @@ void CLIProcess()
     if (messageLength > 0) {
         // Send a newline to keep the CLI pretty
         UARTSendChar(cli.uart, 0x0A);
+        cli.promptVisible = 0;
         char msg[messageLength];
         uint16_t i;
         uint8_t delimCount = 1;
@@ -566,6 +634,7 @@ void CLIProcess()
             char tmpMsg[messageLength];
             strcpy(tmpMsg, msg);
             char *msgBuf[delimCount];
+            memset(msgBuf, 0, sizeof(msgBuf));
             char *p = strtok(tmpMsg, " ");
             i = 0;
             while (p != 0x00) {
@@ -627,10 +696,11 @@ void CLIProcess()
             } else if (UtilsStricmp(msgBuf[0], "GET") == 0) {
                 if (UtilsStricmp(msgBuf[1], "BYTE") == 0 && delimCount == 3) {
                     uint8_t byte = UtilsStrToHex(msgBuf[2]);
-                    if (byte >= CONFIG_SETTING_START_ADDRESS &&
-                        byte <= CONFIG_SETTING_END_ADDRESS
+                    if (
+                        byte >= CONFIG_SETTING_START_ADDRESS &&
+                        byte <= CONFIG_VALUE_END_ADDRESS
                     ) {
-                        uint8_t value = ConfigGetSetting(byte);
+                        uint8_t value = ConfigGetByte(byte);
                         CLIWrite("Byte 0x%02X = 0x%02X\r\n", byte, value);
                     } else {
                         cmdSuccess = 0;
@@ -819,10 +889,11 @@ void CLIProcess()
                 if (UtilsStricmp(msgBuf[1], "BYTE") == 0 && delimCount == 4) {
                     uint8_t byte = UtilsStrToHex(msgBuf[2]);
                     uint8_t value = UtilsStrToHex(msgBuf[3]);
-                    if (byte >= CONFIG_SETTING_START_ADDRESS &&
-                        byte <= CONFIG_SETTING_END_ADDRESS
+                    if (
+                        byte >= CONFIG_SETTING_START_ADDRESS &&
+                        byte < CONFIG_VALUE_END_ADDRESS
                     ) {
-                        ConfigSetSetting(byte, value);
+                        ConfigSetByte(byte, value);
                     } else {
                         cmdSuccess = 0;
                     }
@@ -909,6 +980,14 @@ void CLIProcess()
                         ConfigSetUIMode(CONFIG_UI_IRIS);
                     } else {
                         CLIWrite("Invalid UI Mode specified\r\n");
+                    }
+                } else if (UtilsStricmp(msgBuf[1], "HEADLESS") == 0) {
+                    if (UtilsStricmp(msgBuf[2], "ON") == 0) {
+                        ConfigSetSetting(CONFIG_SETTING_HEADLESS, CONFIG_SETTING_ON);
+                    } else if (UtilsStricmp(msgBuf[2], "OFF") == 0) {
+                        ConfigSetSetting(CONFIG_SETTING_HEADLESS, CONFIG_SETTING_OFF);
+                    } else {
+                        cmdSuccess = 0;
                     }
                 } else if (UtilsStricmp(msgBuf[1], "IGN") == 0) {
                     if (UtilsStricmp(msgBuf[2], "OFF") == 0) {
@@ -1045,6 +1124,8 @@ void CLIProcess()
                     micGain = 0x01;
                 } else {
                     BM83CommandRestore(cli.bt);
+                    BM83CommandRestoreDefaultDeviceName(cli.bt);
+                    ConfigSetBTDeviceName("");
                     BTPairedDeviceClearRecords();
                     ConfigSetSetting(CONFIG_SETTING_LAST_CONNECTED_DEVICE, 0x00);
                     micGain = 0x00;
@@ -1107,6 +1188,7 @@ void CLIProcess()
                     CLIWrite("    BT LIST - Query the BM83 for the paired device list\r\n");
                     CLIWrite("    BT PAIR - Enter Pairing Mode\r\n");
                     CLIWrite("    BT MACID - Query the BM83 for the MAC Address\r\n");
+                    CLIWrite("    BT NAME <name> - Set the Bluetooth name, up to 23 chars. Display the name, when run without params\r\n");
                     CLIWrite("    BT BLE - Enter BLE Mode\r\n");
                     CLIWrite("    BT PLAY - Send the AVRCP Play Command\r\n");
                     CLIWrite("    BT PAUSE - Send the AVRCP Pause Command\r\n");
@@ -1130,6 +1212,7 @@ void CLIProcess()
                 CLIWrite("    SET COMFORT UNLOCK x - Unlock the car at the given ignition position. POS0, POS1 or OFF\r\n");
                 CLIWrite("    SET DAC GAIN xx - Set the PCM5122 gain from 0x00 - 0xCF (higher is lower)\r\n");
                 CLIWrite("    SET DSP INPUT ANALOG/DIGITAL/DEFAULT - Set the CD Changer DSP input\r\n");
+                CLIWrite("    SET HEADLESS ON/OFF - Enable or disable support for vehicles without a BMBT (Uncommon -- Do not use unless directed to)\r\n");
                 CLIWrite("    SET IGN ON/OFF/ALWAYSON - Send the ignition status message or configure the BlueBus to assume the ignition is always on\r\n");
                 CLIWrite("    SET LOG x ON/OFF - Change logging for x (BT, IBUS, SYS, UI)\r\n");
                 CLIWrite("    SET PWROFF ON/OFF - Enable or disable auto power off\r\n");
@@ -1162,8 +1245,9 @@ void CLIProcess()
                 CLIWrite("Try HELP or ?\r\n");
                 CLIWrite("~~~~~~~~~~~~~~~~~~~~~~~~~\r\n");
             }
-            CLIWrite("# ");
+            CLIWrite(CLI_PROMPT);
         }
+        cli.promptVisible = 1;
         cli.lastRxTimestamp = TimerGetMillis();
     }
 }
@@ -1171,7 +1255,8 @@ void CLIProcess()
 /**
  * CLITimerTerminalReady()
  *     Description:
- *         Read the RX queue and process the messages into meaningful data
+ *         Print the banner once the terminal is ready and restore the
+ *         prompt once log output has gone quiet
  *     Params:
  *         void *ctx - Pointer to the CLI context
  *     Returns:
@@ -1187,7 +1272,15 @@ void CLITimerTerminalReady(void *ctx)
         CLIWrite("BlueBus Firmware: %s\r\n", version);
         CLIWrite("Try HELP or ?\r\n");
         CLIWrite("~~~~~~~~~~~~~~~~~~~~~~~~~\r\n");
-        CLIWrite("# ");
+        CLIWrite(CLI_PROMPT);
+        cli.promptVisible = 1;
         cli.lastRxTimestamp = TimerGetMillis();
+    }
+    if (cli.terminalReady == 2 &&
+        cli.promptVisible == 0 &&
+        (TimerGetMillis() - cli.lastLogTimestamp) >= CLI_PROMPT_TIMEOUT
+    ) {
+        CLIWrite(CLI_PROMPT);
+        cli.promptVisible = 1;
     }
 }

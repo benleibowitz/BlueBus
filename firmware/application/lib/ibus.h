@@ -239,6 +239,11 @@
 #define IBUS_CMD_VOL_CTRL 0x32
 #define IBUS_CMD_RAD_PLAYBACK_CTRL 0x33
 
+#define IBUS_CMD_SDRS_UI_STATE_REQ 0xD7
+#define IBUS_CMD_SDRS_UI_STATE 0xD8
+#define IBUS_SDRS_UI_STATE_SELECTED 0x08
+#define IBUS_SDRS_UI_STATE_HIDDEN 0x80
+
 #define IBUS_GT_DETECT_ERROR 0
 #define IBUS_GT_MKI 1
 #define IBUS_GT_MKII 2
@@ -335,6 +340,9 @@
 #define IBUS_LCM_HIGH_BEAM_R 0x20
 #define IBUS_LCM_TAIL_LAMP_L 0x08
 #define IBUS_LCM_TAIL_LAMP_R 0x10
+// Inner Tail Lamp Left = Byte 5, Inner Tail Lamp Right = Byte 7
+#define IBUS_LCM_TAIL_LAMP_INNER_L 0x02
+#define IBUS_LCM_TAIL_LAMP_INNER_R 0x08
 
 // LCM_II, LCM_III, LCM_IV (Byte 2)
 #define IBUS_LCM_II_BLINKER_OFF 0x00
@@ -345,6 +353,9 @@
 #define IBUS_LCM_II_HIGH_BEAM_R 0x20
 #define IBUS_LCM_II_TAIL_LAMP_L 0x08
 #define IBUS_LCM_II_TAIL_LAMP_R 0x10
+// Inner Tail Lamp Left = Byte 5, Inner Tail Lamp Right = Byte 7
+#define IBUS_LCM_II_TAIL_LAMP_INNER_L 0x02
+#define IBUS_LCM_II_TAIL_LAMP_INNER_R 0x08
 
 // LSZ, LSZ_2 (Headlight Status = Byte 2, Blinker Status = Byte 3)
 #define IBUS_LSZ_HEADLIGHT_OFF 0xFF
@@ -651,13 +662,14 @@
 #define IBUS_EVENT_GT_SCREEN_BUFFER_WRITE 80
 #define IBUS_EVENT_ZKE_DIAG_ACK 81
 #define IBUS_EVENT_GM_REMOTE_KEY_ENTRY 82
+#define IBUS_EVENT_SDRS_UI_STATE 83
 
 // Configuration and protocol definitions
 // Src Len Dest Cmd Data[42 Byte Max] XOR
 #define IBUS_MAX_MSG_LENGTH 47
 #define IBUS_RAD_MAIN_AREA_WATERMARK 0x10
 #define IBUS_RX_BUFFER_SIZE 255
-#define IBUS_TX_BUFFER_SIZE 24
+#define IBUS_TX_BUFFER_SIZE 32
 // 9600 baud = ~1.1 = 1.5 bytes/ms - IBUS_MAX_MSG_LENGTH * 2
 #define IBUS_RX_BUFFER_TIMEOUT 71
 // This is the time we wait before transmitting. Any faster than this, and the
@@ -846,6 +858,10 @@ void IBusCommandRADClearMenu(IBus_t *);
 void IBusCommandRADDisableMenu(IBus_t *);
 void IBusCommandRADEnableMenu(IBus_t *);
 void IBusCommandRADExitMenu(IBus_t *);
+void IBusCommandSDRSAnnounce(IBus_t *);
+void IBusCommandSDRSPollResponse(IBus_t *);
+void IBusCommandSDRSScreenModeUpdate(IBus_t *);
+void IBusCommandSDRSUIStateRequest(IBus_t *);
 void IBusCommandSESSetMapZoom(IBus_t *, uint8_t);
 void IBusCommandSESShowMap(IBus_t *);
 void IBusCommandSESRouteFuel(IBus_t *);
