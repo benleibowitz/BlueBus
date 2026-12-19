@@ -7,7 +7,7 @@ once per flashed build, not once per commit, so a version can span several commi
 changes, etc.) before it's actually flashed. Check this file before assuming a bug is fixed —
 `GET ERR`/`VERSION` tell you what's *running*, this tells you what that version *contains*.
 
-## 1.4.43-bl16 — built 2026-12-06, NOT YET FLASHED (branch `sync/1.4.43`)
+## 1.4.43-bl16 — flashed 2026-12-19 (current on device), NOT YET VERIFIED IN CAR (branch `sync/1.4.43`)
 Upstream sync: cherry-picks Ted's commits from `79f1f6c..upstream/master` (2026-08-27 →
 2026-11-08, `cf63e71`) commit-by-commit with `-x`, so each can be reverted alone.
 `FIRMWARE_VERSION_PATCH` 40 → 43. Clean XC16 `-Werror -Wall` build; `make -C sim test`
@@ -70,7 +70,7 @@ TX-ring change, an incremental build produced a false `test_boot` failure (`sawT
 stale objects with a mismatched `IBus_t` layout. Always `make -C sim clean` after a header
 changes.
 
-## 1.4.40-bl15 — flashed 2026-09-07 (current on device), NOT YET VERIFIED IN CAR
+## 1.4.40-bl15 — flashed 2026-09-07, superseded by -bl16, NOT YET VERIFIED IN CAR
 `BMBT_FUN_UNLOCK_TAPS` 7 → 2. The seven-tap handshake was confirmed working in the
 car on `-bl14`; two taps is simply nicer to perform. Nothing else changed.
 
